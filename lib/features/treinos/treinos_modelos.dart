@@ -1,5 +1,11 @@
 import 'ficha_treino_modelos.dart';
 
+/// Sugere um aumento pequeno quando a ultima serie terminou com margem.
+double? sugerirProgressaoCarga(double cargaKg, int? rir) {
+  if (!cargaKg.isFinite || cargaKg <= 0 || rir == null || rir < 2) return null;
+  return cargaKg * 1.025;
+}
+
 enum StatusTreino {
   agendado,
   emAndamento,
@@ -14,11 +20,15 @@ class SerieRealizada {
     required this.cargaKg,
     required this.repeticoes,
     this.tipo,
+    this.rpe,
+    this.rir,
   });
 
   final double cargaKg;
   final int repeticoes;
   final TipoSerie? tipo;
+  final int? rpe;
+  final int? rir;
 
   double get volumeKg => cargaKg * repeticoes;
 }
@@ -90,6 +100,20 @@ class RegistroTreino {
   final double volumeKg;
   final StatusTreino status;
   final List<ExercicioRealizado> exercicios;
+}
+
+bool sugerirReducaoVolumePorFadiga(
+  RegistroTreino? ultimo,
+  DateTime agora,
+) {
+  if (ultimo == null ||
+      ultimo.status != StatusTreino.concluido ||
+      ultimo.intensidade < 9) {
+    return false;
+  }
+  final tempoDesdeTreino = agora.difference(ultimo.dataHora);
+  return tempoDesdeTreino >= Duration.zero &&
+      tempoDesdeTreino <= const Duration(days: 3);
 }
 
 class ResumoTreinamentos {

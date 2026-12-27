@@ -59,7 +59,14 @@ class _HistoricoPageState extends State<HistoricoPage> {
   static const _corTextoSuave = Color(0xFFA0ADB9);
   static const _corLima = Color(0xFF70D8CB);
 
+  static const int _tamanhoPagina = 40;
+
   String _filtro = 'Todos';
+  int _offsetCorridas = 0;
+  int _offsetTreinos = 0;
+  bool _temMaisHistorico = false;
+  bool _carregandoMaisHistorico = false;
+  int _geracaoHistorico = 0;
 
   final List<ItemHistorico> _itens = [];
 
@@ -79,13 +86,26 @@ class _HistoricoPageState extends State<HistoricoPage> {
   void _aoMudarDados() => _carregarHistorico();
 
   Future<void> _carregarHistorico() async {
+    final geracao = ++_geracaoHistorico;
     try {
       final resultados = await Future.wait([
-        MoveriaStore.instance.listarCorridas(),
-        MoveriaStore.instance.listarTreinos(),
+        MoveriaStore.instance.listarCorridasPaginado(
+          limite: _tamanhoPagina,
+          offset: 0,
+        ),
+        MoveriaStore.instance.listarTreinosPaginado(
+          limite: _tamanhoPagina,
+          offset: 0,
+        ),
       ]);
       final corridas = resultados[0] as List<SessaoCorrida>;
       final treinos = resultados[1] as List<RegistroTreino>;
+      if (!mounted || geracao != _geracaoHistorico) return;
+      _offsetCorridas = corridas.length;
+      _offsetTreinos = treinos.length;
+      _temMaisHistorico =
+          corridas.length == _tamanhoPagina ||
+          treinos.length == _tamanhoPagina;
       final itens = <ItemHistorico>[
         for (final corrida in corridas)
           ItemHistorico(
@@ -128,6 +148,75 @@ class _HistoricoPageState extends State<HistoricoPage> {
           title: Text('Não foi possível carregar o histórico local: $erro'),
         );
       }
+    }
+  }
+
+  Future<void> _carregarMaisHistorico() async {
+    if (_carregandoMaisHistorico || !_temMaisHistorico) return;
+    final geracao = _geracaoHistorico;
+    setState(() => _carregandoMaisHistorico = true);
+    try {
+      final resultados = await Future.wait([
+        MoveriaStore.instance.listarCorridasPaginado(
+          limite: _tamanhoPagina,
+          offset: _offsetCorridas,
+        ),
+        MoveriaStore.instance.listarTreinosPaginado(
+          limite: _tamanhoPagina,
+          offset: _offsetTreinos,
+        ),
+      ]);
+      final corridas = resultados[0] as List<SessaoCorrida>;
+      final treinos = resultados[1] as List<RegistroTreino>;
+      if (!mounted || geracao != _geracaoHistorico) return;
+      final novosItens = <ItemHistorico>[
+        for (final corrida in corridas)
+          ItemHistorico(
+            id: corrida.id,
+            titulo: corrida.tipo.rotulo,
+            tipo: TipoAtividade.corrida,
+            dataHora: corrida.dataHora,
+            duracaoMin: corrida.tempoTotal.inMinutes,
+            calorias: corrida.caloriasEstimadas,
+            distanciaKm: corrida.distanciaTotalKm,
+            paceMedio: _formatarRitmo(corrida.ritmoMedioSegPorKm),
+            passos: corrida.passos,
+          ),
+        for (final treino in treinos)
+          ItemHistorico(
+            id: treino.id,
+            titulo: treino.nome,
+            tipo: TipoAtividade.musculacao,
+            dataHora: treino.dataHora,
+            duracaoMin: treino.duracaoMinutos,
+            calorias: 0,
+            seriesTotais: treino.exercicios.fold<int>(
+              0,
+              (total, exercicio) => total + exercicio.series.length,
+            ),
+            volumeKg: treino.volumeKg.round(),
+          ),
+      ];
+      if (!mounted) return;
+      setState(() {
+        _offsetCorridas += corridas.length;
+        _offsetTreinos += treinos.length;
+        _temMaisHistorico =
+            corridas.length == _tamanhoPagina ||
+            treinos.length == _tamanhoPagina;
+        _itens
+          ..addAll(novosItens)
+          ..sort((a, b) => b.dataHora.compareTo(a.dataHora));
+      });
+    } catch (erro) {
+      if (mounted) {
+        showFToast(
+          context: context,
+          title: Text('Nao foi possivel carregar mais atividades: $erro'),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _carregandoMaisHistorico = false);
     }
   }
 
@@ -331,7 +420,7 @@ class _HistoricoPageState extends State<HistoricoPage> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _MiniMetrica('ATIVIDADES', '${lista.length}'),
+                _MiniMetrica('CARREGADAS', '${lista.length}'),
                 _MiniMetrica(
                   'TEMPO TOTAL',
                   _formatarDuracaoTotal(minutosTotais),
@@ -344,6 +433,15 @@ class _HistoricoPageState extends State<HistoricoPage> {
             ),
           ),
           const SizedBox(height: 14),
+          if (_temMaisHistorico)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 10),
+              child: Text(
+                'Resumo das atividades carregadas. Use Carregar mais para incluir o restante.',
+                style: TextStyle(color: _corTextoSuave, fontSize: 11),
+              ),
+            ),
+
 
           // Filtros rápidos
           Wrap(
@@ -429,6 +527,23 @@ class _HistoricoPageState extends State<HistoricoPage> {
                   onPress: () => _abrirDetalhes(item),
                 ),
               ),
+          if (_temMaisHistorico || _carregandoMaisHistorico)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Center(
+                child: FButton(
+                  variant: .outline,
+                  onPress: _carregandoMaisHistorico
+                      ? null
+                      : _carregarMaisHistorico,
+                  child: Text(
+                    _carregandoMaisHistorico
+                        ? 'Carregando...'
+                        : 'Carregar mais atividades',
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

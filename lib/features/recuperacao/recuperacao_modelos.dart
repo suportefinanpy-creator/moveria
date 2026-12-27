@@ -42,8 +42,14 @@ class RegistroBemEstar {
   final int? hrvMs;
   final String observacao;
 
+  bool get ehHoje {
+    final agora = DateTime.now();
+    return data.year == agora.year &&
+        data.month == agora.month &&
+        data.day == agora.day;
+  }
+
   /// Score geral de recuperação (0 a 100%)
-  /// Pontos de cada componente tornam o score explicável na interface.
   List<FatorScoreRecuperacao> get fatoresScore => [
     FatorScoreRecuperacao(
       nome: 'Qualidade do sono',
@@ -89,9 +95,19 @@ class RegistroBemEstar {
       .toInt();
 
   String get classificacao => switch (scoreRecuperacao) {
-        >= 75 => 'Pronto para treinar',
+        >= 80 => 'Pronto para evoluir',
         >= 55 => 'Recuperação moderada',
         _ => 'Recuperação insuficiente',
+      };
+
+  /// Recomendação prescritiva para o treino do dia
+  String get recomendacaoTreinoHoje => switch (scoreRecuperacao) {
+        >= 80 =>
+          'Dia ideal para buscar progressão de carga, bater recordes ou fazer treinos intensos.',
+        >= 55 =>
+          'Mantenha o volume planejado, mas evite ir até a falha muscular absoluta hoje.',
+        _ =>
+          'Reduza a carga em 15–20%, foque em mobilidade/regenerativo ou tire o dia off.',
       };
 }
 
@@ -106,30 +122,82 @@ class ResumoRecuperacao {
   final int descansosNaSemana;
   final List<RegistroBemEstar> historico;
 
-  RegistroBemEstar? get registroHoje =>
+  RegistroBemEstar? get registroHoje {
+    for (final item in historico) {
+      if (item.ehHoje) return item;
+    }
+    return null;
+  }
+
+  RegistroBemEstar? get ultimoRegistro =>
       historico.isNotEmpty ? historico.first : null;
 
-  /// 15. Alertas automáticos de recuperação insuficiente
+  /// Média individual histórica de FC de repouso (excluindo o registro de hoje)
+  double? get mediaHistoricaFcRepouso {
+    final anteriores = historico
+        .where((r) => !r.ehHoje && r.fcRepousoBpm != null && r.fcRepousoBpm! > 0)
+        .map((r) => r.fcRepousoBpm!)
+        .toList();
+    if (anteriores.isEmpty) return null;
+    final soma = anteriores.fold<int>(0, (a, b) => a + b);
+    return soma / anteriores.length;
+  }
+
+  /// Média individual histórica de HRV (excluindo o registro de hoje)
+  double? get mediaHistoricaHrv {
+    final anteriores = historico
+        .where((r) => !r.ehHoje && r.hrvMs != null && r.hrvMs! > 0)
+        .map((r) => r.hrvMs!)
+        .toList();
+    if (anteriores.isEmpty) return null;
+    final soma = anteriores.fold<int>(0, (a, b) => a + b);
+    return soma / anteriores.length;
+  }
+
+  /// Alertas automáticos de recuperação + baseline individual de FC/HRV
   List<String> get alertas {
     final lista = <String>[];
-    final hoje = registroHoje;
-    if (hoje != null) {
-      if (hoje.scoreRecuperacao < 55) {
+    final ref = registroHoje ?? ultimoRegistro;
+    if (ref != null) {
+      if (ref.scoreRecuperacao < 55) {
         lista.add(
-          'Score de recuperação baixo (${hoje.scoreRecuperacao}%). Considere um treino regenerativo ou descanso hoje.',
+          'Score de recuperação baixo (${ref.scoreRecuperacao}%). Considere um treino regenerativo ou descanso hoje.',
         );
       }
-      if (hoje.horasDormidas < 6.0) {
+      if (ref.horasDormidas < 6.0) {
         lista.add(
-          'Apenas ${hoje.horasDormidas.toStringAsFixed(1)}h de sono registradas. A falta de sono aumenta o risco de lesão.',
+          'Apenas ${ref.horasDormidas.toStringAsFixed(1)}h de sono registradas. A falta de sono aumenta o risco de lesão.',
         );
       }
-      if (hoje.dorMuscular >= 4) {
+      if (ref.dorMuscular >= 4) {
         lista.add(
-          'Dor muscular elevada (${hoje.dorMuscular}/5). Evite sobrecarga no mesmo grupo muscular hoje.',
+          'Dor muscular elevada (${ref.dorMuscular}/5). Evite sobrecarga no mesmo grupo muscular hoje.',
         );
+      }
+
+      // Comparação com baseline individual de FC de repouso
+      final mediaFc = mediaHistoricaFcRepouso;
+      if (ref.fcRepousoBpm != null && mediaFc != null) {
+        final diffFc = ref.fcRepousoBpm! - mediaFc;
+        if (diffFc >= 5) {
+          lista.add(
+            'FC de repouso (${ref.fcRepousoBpm} bpm) está ${diffFc.round()} bpm acima da sua média (${mediaFc.round()} bpm) — sinal de fadiga ou estresse fisiológico.',
+          );
+        }
+      }
+
+      // Comparação com baseline individual de HRV
+      final mediaHrv = mediaHistoricaHrv;
+      if (ref.hrvMs != null && mediaHrv != null && mediaHrv > 0) {
+        final quedaPercent = ((mediaHrv - ref.hrvMs!) / mediaHrv) * 100;
+        if (quedaPercent >= 15) {
+          lista.add(
+            'HRV (${ref.hrvMs} ms) está ${quedaPercent.round()}% abaixo da sua média (${mediaHrv.round()} ms). Priorize recuperação hoje.',
+          );
+        }
       }
     }
+
     if (diasConsecutivosTreino >= 5) {
       lista.add(
         '$diasConsecutivosTreino dias consecutivos de treino. Programe um dia de descanso ativo.',

@@ -1,12 +1,11 @@
-import 'package:material_ui/material_ui.dart';
-
-import '../../theme/moveria_design.dart';
-
+import 'package:flutter/material.dart';
 import 'package:forui/forui.dart';
 
 import '../../data/moveria_store.dart';
+import '../../theme/moveria_design.dart';
 import '../corrida/corrida_registro_modelos.dart';
 import '../recuperacao/recuperacao_modelos.dart';
+import '../treinos/detalhe_treino_sheet.dart';
 import '../treinos/treinos_modelos.dart';
 import 'painel_detalhe_sheet.dart';
 import 'painel_modelos.dart';
@@ -28,8 +27,33 @@ enum _PeriodoPainel {
   final int? dias;
 }
 
+enum _FiltroAtividade {
+  todos('Todos'),
+  treinos('Treinos'),
+  corridas('Corridas'),
+  bemEstar('Bem-estar');
+
+  const _FiltroAtividade(this.rotulo);
+  final String rotulo;
+}
+
 class PainelPage extends StatefulWidget {
-  const PainelPage({super.key});
+  const PainelPage({
+    super.key,
+    this.onRegistrarCorrida,
+    this.onRegistrarTreino,
+    this.onRegistrarCheckIn,
+    this.onAbrirCorrida,
+    this.onRepetirTreino,
+    this.onSalvarTreinoComoFicha,
+  });
+
+  final VoidCallback? onRegistrarCorrida;
+  final VoidCallback? onRegistrarTreino;
+  final VoidCallback? onRegistrarCheckIn;
+  final void Function(SessaoCorrida)? onAbrirCorrida;
+  final void Function(RegistroTreino)? onRepetirTreino;
+  final void Function(RegistroTreino)? onSalvarTreinoComoFicha;
 
   @override
   State<PainelPage> createState() => _PainelPageState();
@@ -37,6 +61,8 @@ class PainelPage extends StatefulWidget {
 
 class _PainelPageState extends State<PainelPage> {
   _PeriodoPainel _periodo = _PeriodoPainel.trintaDias;
+  _FiltroAtividade _filtroAtividade = _FiltroAtividade.todos;
+
   List<SessaoCorrida> _corridas = [];
   List<RegistroTreino> _treinos = [];
   List<RegistroBemEstar> _checkIns = [];
@@ -105,6 +131,123 @@ class _PainelPageState extends State<PainelPage> {
     return _checkIns.where((c) => !c.data.isBefore(corte)).toList();
   }
 
+  /// Calcula a variação % de tempo ativo comparando o período atual com o anterior equivalente
+  double? _calcularEvolucaoPeriodo(int minutosAtual) {
+    final dias = _periodo.dias;
+    final corteAtual = _dataCorte;
+    if (dias == null || corteAtual == null) return null;
+
+    final corteAnterior = corteAtual.subtract(Duration(days: dias));
+
+    final minCorridasAnt = _corridas
+        .where(
+          (c) =>
+              !c.dataHora.isBefore(corteAnterior) &&
+              c.dataHora.isBefore(corteAtual),
+        )
+        .fold<int>(0, (s, c) => s + c.tempoTotal.inMinutes);
+
+    final minTreinosAnt = _treinos
+        .where(
+          (t) =>
+              !t.dataHora.isBefore(corteAnterior) &&
+              t.dataHora.isBefore(corteAtual),
+        )
+        .fold<int>(0, (s, t) => s + t.duracaoMinutos);
+
+    final minutosAnterior = minCorridasAnt + minTreinosAnt;
+    if (minutosAnterior <= 0) return null;
+
+    return ((minutosAtual - minutosAnterior) / minutosAnterior) * 100;
+  }
+
+  /// Consolida o ResumoPainel aproveitando o modelo oficial
+  ResumoPainel _gerarResumoPainel({
+    required List<SessaoCorrida> corridas,
+    required List<RegistroTreino> treinos,
+    required List<RegistroBemEstar> checkIns,
+    required int minutosTotal,
+    required double volumeKg,
+    required int tempoMedio,
+    required int streak,
+    required Set<int> diasSemanaAtivos,
+    required double? evolucaoPercent,
+  }) {
+    final km = corridas.fold<double>(0, (s, c) => s + c.distanciaTotalKm);
+    final calorias = corridas.fold<double>(
+      0,
+      (s, c) => s + c.caloriasEstimadas,
+    );
+    final recordes = ResumoTreinamentos.calcularRecordesAutomaticos(_treinos);
+
+    final pendentes = treinos
+        .where(
+          (t) =>
+              t.status == StatusTreino.agendado ||
+              t.status == StatusTreino.aguardandoConclusao,
+        )
+        .length;
+
+    return ResumoPainel(
+      treinosNoMes: corridas.length + treinos.length,
+      horasAtividade: minutosTotal / 60.0,
+      caloriasGastas: calorias,
+      distanciaKm: km,
+      treinosConcluidosSemana: diasSemanaAtivos.length,
+      treinosPendentes: pendentes,
+      taxaFrequenciaPercent: (diasSemanaAtivos.length / 7.0) * 100,
+      sequenciaDias: streak,
+      cumprimentoMetasPercent: ((diasSemanaAtivos.length / 5.0) * 100).clamp(
+        0,
+        100,
+      ),
+      evolucaoDesempenhoPercent: evolucaoPercent ?? 0.0,
+      recordesPessoais: recordes.length,
+      tempoMedioMinutos: tempoMedio,
+      volumeTotalKg: volumeKg,
+      diasDescanso: (7 - diasSemanaAtivos.length).clamp(0, 7),
+      proximoObjetivo: _gerarInsightCruzado(
+        corridas: corridas,
+        treinos: treinos,
+        checkIns: checkIns,
+        streak: streak,
+      ),
+    );
+  }
+
+  /// Inteligência cruzada entre Treinos, Corridas e Bem-estar
+  String _gerarInsightCruzado({
+    required List<SessaoCorrida> corridas,
+    required List<RegistroTreino> treinos,
+    required List<RegistroBemEstar> checkIns,
+    required int streak,
+  }) {
+    if (checkIns.length >= 2) {
+      final ordenados = [...checkIns]..sort((a, b) => b.data.compareTo(a.data));
+      final sonoRecenteBaixo =
+          ordenados[0].qualidadeSono < 3 && ordenados[1].qualidadeSono < 3;
+      final cargaAlta = treinos.length >= 3 || corridas.length >= 3;
+
+      if (sonoRecenteBaixo && cargaAlta) {
+        return 'Sono abaixo de 3/5 nos últimos check-ins com alto volume de treino. Priorize recuperação hoje.';
+      }
+    }
+
+    if (streak >= 5) {
+      return 'Sequência de $streak dias ativos! Considere uma sessão regenerativa ou mobilidade para manter a consistência.';
+    }
+
+    if (treinos.isNotEmpty && corridas.isEmpty) {
+      return 'Bom volume de força no período. Adicionar 1 corrida leve pode acelerar sua recuperação cardiovascular.';
+    }
+
+    if (corridas.isNotEmpty && treinos.isEmpty) {
+      return 'Ótima constância na corrida! Incluir treinos de força ajuda a proteger articulações e melhorar o pace.';
+    }
+
+    return 'Equilíbrio sólido entre treino, corrida e recuperação. Continue registrando para acompanhar sua evolução.';
+  }
+
   int _calcularSequenciaDias() {
     final diasAtivos = <String>{};
     for (final c in _corridas) {
@@ -123,7 +266,6 @@ class _PainelPageState extends State<PainelPage> {
     var cursor = DateTime(hoje.year, hoje.month, hoje.day);
     var streak = 0;
 
-    // Permite manter a sequência se treinou hoje ou ontem
     String chave(DateTime d) => '${d.year}-${d.month}-${d.day}';
     if (!diasAtivos.contains(chave(cursor))) {
       cursor = cursor.subtract(const Duration(days: 1));
@@ -206,44 +348,73 @@ class _PainelPageState extends State<PainelPage> {
 
   List<_ItemAtividade> _ultimasAtividades() {
     final itens = <_ItemAtividade>[];
-    for (final c in _corridas) {
-      itens.add(
-        _ItemAtividade(
-          titulo: c.tipo.rotulo,
-          subtitulo:
-              '${c.distanciaTotalKm.toStringAsFixed(2)} km · ${_fmtMinutos(c.tempoTotal.inMinutes)}',
-          data: c.dataHora,
-          icone: FLucideIcons.circleHelp,
-          cor: _corLima,
-        ),
-      );
+
+    if (_filtroAtividade == _FiltroAtividade.todos ||
+        _filtroAtividade == _FiltroAtividade.corridas) {
+      for (final c in _corridas) {
+        itens.add(
+          _ItemAtividade(
+            titulo: c.tipo.rotulo,
+            subtitulo:
+                '${c.distanciaTotalKm.toStringAsFixed(2)} km · ${_fmtMinutos(c.tempoTotal.inMinutes)}',
+            data: c.dataHora,
+            icone: FLucideIcons.footprints,
+            cor: _corLima,
+            onTap: widget.onAbrirCorrida != null
+                ? () => widget.onAbrirCorrida!(c)
+                : null,
+          ),
+        );
+      }
     }
-    for (final t in _treinos) {
-      itens.add(
-        _ItemAtividade(
-          titulo: t.nome,
-          subtitulo:
-              '${t.grupoMuscular} · ${t.duracaoMinutos} min · ${t.volumeKg.round()} kg',
-          data: t.dataHora,
-          icone: FLucideIcons.dumbbell,
-          cor: Colors.lightBlueAccent,
-        ),
-      );
+
+    if (_filtroAtividade == _FiltroAtividade.todos ||
+        _filtroAtividade == _FiltroAtividade.treinos) {
+      for (final t in _treinos) {
+        itens.add(
+          _ItemAtividade(
+            titulo: t.nome,
+            subtitulo:
+                '${t.grupoMuscular} · ${t.duracaoMinutos} min · ${t.volumeKg.round()} kg',
+            data: t.dataHora,
+            icone: FLucideIcons.dumbbell,
+            cor: Colors.lightBlueAccent,
+            onTap: () {
+              mostrarDetalheTreino(
+                context,
+                treino: t,
+                historico: _treinos,
+                onRepetirTreino: widget.onRepetirTreino != null
+                    ? () => widget.onRepetirTreino!(t)
+                    : null,
+                onSalvarComoFicha: widget.onSalvarTreinoComoFicha != null
+                    ? () => widget.onSalvarTreinoComoFicha!(t)
+                    : null,
+              );
+            },
+          ),
+        );
+      }
     }
-    for (final ci in _checkIns) {
-      itens.add(
-        _ItemAtividade(
-          titulo: 'Check-in de bem-estar',
-          subtitulo:
-              'Sono ${ci.qualidadeSono}/5 · Disposição ${ci.disposicaoFisica}/5',
-          data: ci.data,
-          icone: FLucideIcons.heart,
-          cor: Colors.pinkAccent,
-        ),
-      );
+
+    if (_filtroAtividade == _FiltroAtividade.todos ||
+        _filtroAtividade == _FiltroAtividade.bemEstar) {
+      for (final ci in _checkIns) {
+        itens.add(
+          _ItemAtividade(
+            titulo: 'Check-in de bem-estar',
+            subtitulo:
+                'Sono ${ci.qualidadeSono}/5 · Disposição ${ci.disposicaoFisica}/5',
+            data: ci.data,
+            icone: FLucideIcons.heart,
+            cor: Colors.pinkAccent,
+          ),
+        );
+      }
     }
+
     itens.sort((a, b) => b.data.compareTo(a.data));
-    return itens.take(6).toList();
+    return itens.take(8).toList();
   }
 
   String _fmtMinutos(int min) {
@@ -262,8 +433,6 @@ class _PainelPageState extends State<PainelPage> {
     final treinos = _treinosFiltrados;
     final checkIns = _checkInsFiltrados;
 
-    final km = corridas.fold<double>(0, (s, c) => s + c.distanciaTotalKm);
-    final calorias = corridas.fold<int>(0, (s, c) => s + c.caloriasEstimadas);
     final minutosCorrida = corridas.fold<int>(
       0,
       (s, c) => s + c.tempoTotal.inMinutes,
@@ -278,6 +447,20 @@ class _PainelPageState extends State<PainelPage> {
 
     final streak = _calcularSequenciaDias();
     final diasSemanaAtivos = _diasAtivosUltimaSemana();
+    final evolucaoPercent = _calcularEvolucaoPeriodo(minutosTotal);
+
+    final resumo = _gerarResumoPainel(
+      corridas: corridas,
+      treinos: treinos,
+      checkIns: checkIns,
+      minutosTotal: minutosTotal,
+      volumeKg: volumeKg,
+      tempoMedio: tempoMedio,
+      streak: streak,
+      diasSemanaAtivos: diasSemanaAtivos,
+      evolucaoPercent: evolucaoPercent,
+    );
+
     final recentes = _ultimasAtividades();
     final semDadosGeral =
         _corridas.isEmpty && _treinos.isEmpty && _checkIns.isEmpty;
@@ -336,7 +519,7 @@ class _PainelPageState extends State<PainelPage> {
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        '$streak d',
+                        '${resumo.sequenciaDias} d',
                         style: const TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w800,
@@ -382,9 +565,13 @@ class _PainelPageState extends State<PainelPage> {
                 ),
               )
             else if (semDadosGeral)
-              const _EstadoVazioProfissional()
+              _EstadoVazioProfissional(
+                onRegistrarCorrida: widget.onRegistrarCorrida,
+                onRegistrarTreino: widget.onRegistrarTreino,
+                onRegistrarCheckIn: widget.onRegistrarCheckIn,
+              )
             else ...[
-              // Hero Card de Resumo
+              // Hero Card de Resumo com Comparativo de Período
               Container(
                 padding: const EdgeInsets.all(22),
                 decoration: BoxDecoration(
@@ -411,7 +598,34 @@ class _PainelPageState extends State<PainelPage> {
                             color: _corLima,
                           ),
                         ),
-                        const Icon(FLucideIcons.zap, color: _corLima, size: 20),
+                        if (evolucaoPercent != null &&
+                            evolucaoPercent.abs() >= 1)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color:
+                                  (evolucaoPercent >= 0
+                                          ? _corLima
+                                          : Colors.orangeAccent)
+                                      .withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              '${evolucaoPercent >= 0 ? '+' : ''}${evolucaoPercent.round()}% vs. ${_periodo.rotulo} ant.',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: evolucaoPercent >= 0
+                                    ? _corLima
+                                    : Colors.orangeAccent,
+                              ),
+                            ),
+                          )
+                        else
+                          const Icon(FLucideIcons.zap, color: _corLima, size: 20),
                       ],
                     ),
                     const SizedBox(height: 6),
@@ -430,15 +644,22 @@ class _PainelPageState extends State<PainelPage> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        _MiniHeroStat('SESSÕES', '$totalSessoes'),
-                        _MiniHeroStat('CORRIDAS', '${corridas.length}'),
+                        _MiniHeroStat('SESSÕES', '${resumo.treinosNoMes}'),
+                        _MiniHeroStat('RECORDES', '${resumo.recordesPessoais} PR'),
                         _MiniHeroStat('TREINOS', '${treinos.length}'),
-                        _MiniHeroStat('CALORIAS', '$calorias kcal'),
+                        _MiniHeroStat(
+                          'CALORIAS',
+                          '${(resumo.caloriasGastas ?? 0).round()} kcal',
+                        ),
                       ],
                     ),
                   ],
                 ),
               ),
+              const SizedBox(height: 14),
+
+              // Card de Insight Cruzado (Treino + Corrida + Recuperação)
+              _CardInsightCruzado(mensagem: resumo.proximoObjetivo),
               const SizedBox(height: 14),
 
               // Consistência Semanal
@@ -498,7 +719,7 @@ class _PainelPageState extends State<PainelPage> {
               ),
               const SizedBox(height: 16),
 
-              // Grid de KPIs clicáveis (abrem painel_detalhe_sheet)
+              // Grid de KPIs clicáveis
               const Text(
                 'INDICADORES (TOQUE PARA DETALHAR)',
                 style: TextStyle(
@@ -519,9 +740,9 @@ class _PainelPageState extends State<PainelPage> {
                 children: [
                   _CardKpiClicavel(
                     titulo: 'Distância',
-                    valor: '${km.toStringAsFixed(1)} km',
+                    valor: '${resumo.distanciaKm.toStringAsFixed(1)} km',
                     subtitulo: '${corridas.length} corrida(s)',
-                    icone: FLucideIcons.circleHelp,
+                    icone: FLucideIcons.footprints,
                     cor: _corLima,
                     onTap: () {
                       mostrarDetalheIndicador(
@@ -530,7 +751,7 @@ class _PainelPageState extends State<PainelPage> {
                         detalhe: DetalheIndicador(
                           titulo: 'Distância percorrida',
                           subtitulo: 'Evolução recente das suas corridas',
-                          valorPrincipal: km.toStringAsFixed(2),
+                          valorPrincipal: resumo.distanciaKm.toStringAsFixed(2),
                           unidade: 'km',
                           pontos: _pontosDistanciaPorDia(corridas),
                         ),
@@ -539,7 +760,7 @@ class _PainelPageState extends State<PainelPage> {
                   ),
                   _CardKpiClicavel(
                     titulo: 'Tempo médio',
-                    valor: '$tempoMedio min',
+                    valor: '${resumo.tempoMedioMinutos} min',
                     subtitulo: 'por sessão',
                     icone: FLucideIcons.timer,
                     cor: Colors.orangeAccent,
@@ -559,7 +780,7 @@ class _PainelPageState extends State<PainelPage> {
                   ),
                   _CardKpiClicavel(
                     titulo: 'Volume total',
-                    valor: '${volumeKg.round()} kg',
+                    valor: '${resumo.volumeTotalKg.round()} kg',
                     subtitulo: '${treinos.length} treino(s)',
                     icone: FLucideIcons.dumbbell,
                     cor: Colors.lightBlueAccent,
@@ -570,7 +791,7 @@ class _PainelPageState extends State<PainelPage> {
                         detalhe: DetalheIndicador(
                           titulo: 'Volume de musculação',
                           subtitulo: 'Carga total movida nos últimos treinos',
-                          valorPrincipal: volumeKg.round().toString(),
+                          valorPrincipal: resumo.volumeTotalKg.round().toString(),
                           unidade: 'kg',
                           pontos: _pontosVolumeTreino(treinos),
                         ),
@@ -604,6 +825,7 @@ class _PainelPageState extends State<PainelPage> {
                               )
                               .toList(),
                           metaReferencia: 5,
+                          exibirTotal: false,
                         ),
                       );
                     },
@@ -612,7 +834,7 @@ class _PainelPageState extends State<PainelPage> {
               ),
               const SizedBox(height: 20),
 
-              // Feed de Atividade Recente
+              // Cabeçalho + Pílulas de filtro da Atividade Recente
               const Text(
                 'ATIVIDADE RECENTE',
                 style: TextStyle(
@@ -623,6 +845,44 @@ class _PainelPageState extends State<PainelPage> {
                 ),
               ),
               const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: _FiltroAtividade.values.map((filtro) {
+                    final ativo = _filtroAtividade == filtro;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: GestureDetector(
+                        onTap: () => setState(() => _filtroAtividade = filtro),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: ativo ? _corLima : _corCard,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: ativo ? _corLima : _corBorda,
+                            ),
+                          ),
+                          child: Text(
+                            filtro.rotulo,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: ativo ? _corFundo : _corTextoSuave,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(height: 12),
+
               if (recentes.isEmpty)
                 Container(
                   padding: const EdgeInsets.all(16),
@@ -632,7 +892,7 @@ class _PainelPageState extends State<PainelPage> {
                     border: Border.all(color: _corBorda),
                   ),
                   child: const Text(
-                    'Nenhuma atividade neste período.',
+                    'Nenhuma atividade encontrada neste filtro.',
                     style: TextStyle(color: _corTextoSuave, fontSize: 13),
                   ),
                 )
@@ -646,6 +906,7 @@ class _PainelPageState extends State<PainelPage> {
                       border: Border.all(color: _corBorda),
                     ),
                     child: MoveriaActionTile(
+                      onPress: item.onTap,
                       title: Text(
                         item.titulo,
                         style: const TextStyle(
@@ -665,19 +926,84 @@ class _PainelPageState extends State<PainelPage> {
                         backgroundColor: item.cor.withValues(alpha: 0.14),
                         child: Icon(item.icone, color: item.cor, size: 18),
                       ),
-                      trailing: Text(
-                        _fmtDataCurta(item.data),
-                        style: const TextStyle(
-                          color: _corTextoSuave,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _fmtDataCurta(item.data),
+                            style: const TextStyle(
+                              color: _corTextoSuave,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (item.onTap != null) ...[
+                            const SizedBox(width: 4),
+                            const Icon(
+                              FLucideIcons.chevronRight,
+                              size: 14,
+                              color: _corTextoSuave,
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ),
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _CardInsightCruzado extends StatelessWidget {
+  const _CardInsightCruzado({required this.mensagem});
+  final String mensagem;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF12232B),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: _corLima.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 1),
+            child: Icon(FLucideIcons.sparkles, size: 16, color: _corLima),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'INSIGHT MOVERIA',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.8,
+                    color: _corLima,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  mensagem,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    height: 1.35,
+                    color: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -820,6 +1146,7 @@ class _ItemAtividade {
     required this.data,
     required this.icone,
     required this.cor,
+    this.onTap,
   });
 
   final String titulo;
@@ -827,13 +1154,27 @@ class _ItemAtividade {
   final DateTime data;
   final IconData icone;
   final Color cor;
+  final VoidCallback? onTap;
 }
 
 class _EstadoVazioProfissional extends StatelessWidget {
-  const _EstadoVazioProfissional();
+  const _EstadoVazioProfissional({
+    this.onRegistrarCorrida,
+    this.onRegistrarTreino,
+    this.onRegistrarCheckIn,
+  });
+
+  final VoidCallback? onRegistrarCorrida;
+  final VoidCallback? onRegistrarTreino;
+  final VoidCallback? onRegistrarCheckIn;
 
   @override
   Widget build(BuildContext context) {
+    final temAtalhos =
+        onRegistrarCorrida != null ||
+        onRegistrarTreino != null ||
+        onRegistrarCheckIn != null;
+
     return Container(
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.all(24),
@@ -842,11 +1183,11 @@ class _EstadoVazioProfissional extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: _corBorda),
       ),
-      child: const Column(
+      child: Column(
         children: [
-          Icon(FLucideIcons.chartNoAxesCombined, size: 46, color: _corLima),
-          SizedBox(height: 14),
-          Text(
+          const Icon(FLucideIcons.chartNoAxesCombined, size: 46, color: _corLima),
+          const SizedBox(height: 14),
+          const Text(
             'Seu painel está pronto',
             style: TextStyle(
               fontSize: 18,
@@ -855,12 +1196,42 @@ class _EstadoVazioProfissional extends StatelessWidget {
             ),
             textAlign: TextAlign.center,
           ),
-          SizedBox(height: 8),
-          Text(
+          const SizedBox(height: 8),
+          const Text(
             'Assim que você registrar uma corrida, treino ou check-in de bem-estar, seus gráficos e indicadores aparecerão aqui.',
             style: TextStyle(fontSize: 13, color: _corTextoSuave),
             textAlign: TextAlign.center,
           ),
+          if (temAtalhos) ...[
+            const SizedBox(height: 20),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: [
+                if (onRegistrarTreino != null)
+                  FButton(
+                    size: .sm,
+                    onPress: onRegistrarTreino,
+                    child: const Text('+ Treino'),
+                  ),
+                if (onRegistrarCorrida != null)
+                  FButton(
+                    variant: .secondary,
+                    size: .sm,
+                    onPress: onRegistrarCorrida,
+                    child: const Text('+ Corrida'),
+                  ),
+                if (onRegistrarCheckIn != null)
+                  FButton(
+                    variant: .outline,
+                    size: .sm,
+                    onPress: onRegistrarCheckIn,
+                    child: const Text('+ Check-in'),
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );

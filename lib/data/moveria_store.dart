@@ -9,6 +9,7 @@ import 'package:sqflite/sqflite.dart';
 // Implementação da API sqflite para banco SQLite no navegador.
 import 'package:sqflite_common_ffi_web/sqflite_ffi_web.dart';
 
+import '../features/corrida/corrida_config.dart';
 import '../features/corrida/corrida_registro_modelos.dart';
 import '../features/recuperacao/recuperacao_modelos.dart';
 import '../features/treinos/ficha_treino_modelos.dart';
@@ -113,12 +114,18 @@ class MoveriaStore {
 
   /// Busca uma categoria do mais novo para o mais antigo e decodifica seu JSON.
   /// whereArgs parametriza o filtro sem concatenar texto no SQL.
-  Future<List<Map<String, Object?>>> _listar(String tipo) async {
+  Future<List<Map<String, Object?>>> _listar(
+    String tipo, {
+    int? limit,
+    int offset = 0,
+  }) async {
     final rows = await (await _db).query(
       'registros',
       where: 'tipo = ?',
       whereArgs: [tipo],
       orderBy: 'data DESC',
+      limit: limit,
+      offset: limit == null ? null : offset,
     );
     // Aqui só decodificamos o JSON. Os conversores abaixo sabem quais
     // campos pertencem a cada tipo de registro.
@@ -133,12 +140,12 @@ class MoveriaStore {
   /// Melhoria: o delete retorna quantas linhas removeu; só incremente revision
   /// quando esse número for maior que zero para evitar refresh sem mudança.
   Future<void> _excluir(String tipo, String id) async {
-    await (await _db).delete(
+    final removidas = await (await _db).delete(
       'registros',
       where: 'tipo = ? AND id = ?',
       whereArgs: [tipo, id],
     );
-    revision.value++;
+    if (removidas > 0) revision.value++;
   }
 
   /// Converte uma sessão para um mapa JSON e o entrega ao gravador comum. Datas usam
@@ -192,6 +199,14 @@ class MoveriaStore {
   /// Carrega e reconstrói todas as sessões de corrida persistidas.
   Future<List<SessaoCorrida>> listarCorridas() async =>
       (await _listar('corrida')).map(_corridaDoJson).toList();
+
+  Future<List<SessaoCorrida>> listarCorridasPaginado({
+    required int limite,
+    required int offset,
+  }) async =>
+      (await _listar('corrida', limit: limite, offset: offset))
+          .map(_corridaDoJson)
+          .toList();
   /// Remove uma corrida pelo id dentro da categoria corrida.
   Future<void> excluirCorrida(String id) => _excluir('corrida', id);
 
@@ -217,6 +232,8 @@ class MoveriaStore {
                         'cargaKg': s.cargaKg,
                         'repeticoes': s.repeticoes,
                         'tipo': s.tipo?.name,
+                        'rpe': s.rpe,
+                        'rir': s.rir,
                       },
                     )
                     .toList(),
@@ -228,6 +245,14 @@ class MoveriaStore {
   /// Converte cada mapa retornado pelo banco em RegistroTreino.
   Future<List<RegistroTreino>> listarTreinos() async =>
       (await _listar('treino')).map(_treinoDoJson).toList();
+
+  Future<List<RegistroTreino>> listarTreinosPaginado({
+    required int limite,
+    required int offset,
+  }) async =>
+      (await _listar('treino', limit: limite, offset: offset))
+          .map(_treinoDoJson)
+          .toList();
   /// Remove um treino executado pelo id.
   Future<void> excluirTreino(String id) => _excluir('treino', id);
 
@@ -295,6 +320,16 @@ class MoveriaStore {
       (await _listar('checkin')).map(_checkInDoJson).toList();
   /// Remove um check-in de bem-estar pelo id.
   Future<void> excluirCheckIn(String id) => _excluir('checkin', id);
+
+  /// Lê o perfil principal; null significa que ainda não há perfil salvo.
+  Future<CorridaConfig?> carregarConfigCorrida() async {
+    final rows = await _listar('config_corrida');
+    if (rows.isEmpty) return null;
+    return CorridaConfig.fromJson(Map<String, dynamic>.from(rows.first));
+  }
+
+  Future<void> salvarConfigCorrida(CorridaConfig config) =>
+      _salvar('config_corrida', 'atual', DateTime.now(), config.toJson());
 
   /// Lê o perfil principal; null significa que ainda não há perfil salvo.
   Future<Map<String, Object?>?> carregarPerfil() async {
@@ -430,6 +465,8 @@ class MoveriaStore {
               tipo: serie['tipo'] is String
                   ? TipoSerie.values.byName(serie['tipo'] as String)
                   : null,
+              rpe: serie['rpe'] as int?,
+              rir: serie['rir'] as int?,
             );
           }).toList(),
         );

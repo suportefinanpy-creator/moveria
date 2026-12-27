@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:moveria/features/corrida/health_sync_service.dart';
@@ -16,6 +17,9 @@ import 'package:moveria/widget/moveria_logo.dart';
 
 import '../../data/moveria_store.dart';
 import 'corrida_config.dart';
+import 'corrida_clima_service.dart';
+import 'corrida_gps_readiness.dart';
+import 'corrida_qualidade_gps.dart';
 import 'corrida_mapa_resumo_page.dart';
 import 'corrida_registro_modelos.dart';
 import 'moveria_mapa_config.dart';
@@ -92,8 +96,17 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
   String _statusGps = 'Obtendo sinal de GPS...';
   bool _gpsAtivo = false;
   bool _precisaoLocalizacaoReduzida = false;
+  bool _permissaoGpsNegadaPermanentemente = false;
   bool _gpsFalhou = false;
   bool _gpsStreamAtivo = false;
+  final CorridaGpsReadiness _preparoGps = CorridaGpsReadiness();
+  final CorridaClimaService _climaService = CorridaClimaService();
+  ClimaCorrida? _climaCorrida;
+  bool _buscandoClima = false;
+  String? _erroClima;
+  bool _aguardandoSinalGps = false;
+  bool _gpsProntoParaIniciar = true;
+  bool _corridaIniciada = false;
   bool _mostrarDiagnosticoGps = false;
   int _posicoesGpsRecebidas = 0;
   int _posicoesGpsDescartadas = 0;
@@ -133,13 +146,16 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
 
     unawaited(_iniciarContadorPassos());
     if (_tipoSelecionado.usaGps) {
+      _aguardandoSinalGps = true;
+      _gpsProntoParaIniciar = false;
       _iniciarGps();
     } else {
+      _corridaIniciada = true;
       _gpsAtivo = false;
       _statusGps = 'Modo indoor (GPS desligado)';
       _velocidadeAtualMs = _velocidadeEsteiraKmh / 3.6;
     }
-    _iniciarCronometro();
+    _iniciarCronometro(iniciarStopwatch: !_tipoSelecionado.usaGps);
   }
 
   @override
@@ -149,6 +165,7 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
     _gpsSub?.cancel();
     _passosSub?.cancel();
     _stopwatch.stop();
+    _climaService.dispose();
     super.dispose();
   }
 
@@ -161,20 +178,41 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
 
   Future<void> _revalidarGpsAoRetomar() async {
     try {
+      final servicoAtivo = await Geolocator.isLocationServiceEnabled();
+      final permissao = await Geolocator.checkPermission();
       final precisa =
           await Geolocator.getLocationAccuracy() ==
           LocationAccuracyStatus.precise;
       if (!mounted) return;
       setState(() {
         _precisaoLocalizacaoReduzida = !precisa;
-        if (!precisa) {
+        if (!servicoAtivo) {
           _gpsAtivo = false;
-          _statusGps = 'Ative a localização precisa; toque aqui.';
+          _statusGps = 'Ative o GPS do aparelho.';
+        } else if (permissao == LocationPermission.denied ||
+            permissao == LocationPermission.deniedForever) {
+          _gpsAtivo = false;
+          _permissaoGpsNegadaPermanentemente =
+              permissao == LocationPermission.deniedForever;
+          _statusGps = permissao == LocationPermission.deniedForever
+              ? 'Permissao negada. Toque para abrir as configuracoes.'
+              : 'Permissao de localizacao negada.';
+        } else if (!precisa) {
+          _gpsAtivo = false;
+          _statusGps = 'Ative a localizacao precisa; toque aqui.';
         }
       });
-      if (precisa && _gpsFalhou) await _iniciarGps();
+      final autorizado =
+          permissao != LocationPermission.denied &&
+          permissao != LocationPermission.deniedForever;
+      if (servicoAtivo &&
+          autorizado &&
+          precisa &&
+          (!_gpsStreamAtivo || _gpsFalhou)) {
+        await _iniciarGps();
+      }
     } catch (_) {
-      // O stream principal informa falhas de permissão no próprio status do GPS.
+      // O stream principal informa falhas de permissao no proprio status do GPS.
     }
   }
 
@@ -213,8 +251,11 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
     });
   }
 
-  void _iniciarCronometro() {
-    _stopwatch.start();
+  void _iniciarCronometro({required bool iniciarStopwatch}) {
+    if (iniciarStopwatch) {
+      _stopwatch.start();
+      _corridaIniciada = true;
+    }
     _ultimoTick = DateTime.now();
     _timer ??= Timer.periodic(const Duration(milliseconds: 200), (_) {
       final agora = DateTime.now();
@@ -271,6 +312,11 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
   }
 
   Future<void> _iniciarGps() async {
+    if (!_corridaIniciada) {
+      _preparoGps.reset();
+      _aguardandoSinalGps = true;
+      _gpsProntoParaIniciar = false;
+    }
     if (!_tipoSelecionado.usaGps) {
       _pararGps();
       return;
@@ -297,11 +343,16 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
       if (mounted) {
         setState(() {
           _gpsAtivo = false;
-          _statusGps = 'Permissão de localização negada.';
+          _permissaoGpsNegadaPermanentemente =
+              permissao == LocationPermission.deniedForever;
+          _statusGps = permissao == LocationPermission.deniedForever
+              ? 'Permissao negada. Toque para abrir as configuracoes.'
+              : 'Permissao de localizacao negada.';
         });
       }
       return;
     }
+    _permissaoGpsNegadaPermanentemente = false;
 
     try {
       _precisaoLocalizacaoReduzida =
@@ -351,11 +402,14 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
       }
     }
 
-    final LocationAccuracy precisao = _cfg.gpsAltaPrecisao
+    final altaPrecisao = _cfg.gpsAltaPrecisao;
+    final LocationAccuracy precisao = altaPrecisao
         ? LocationAccuracy.bestForNavigation
         : LocationAccuracy.medium;
-    const int filtroDistancia = 0;
-    const Duration intervalo = Duration(seconds: 1);
+    final int filtroDistancia = altaPrecisao ? 0 : 5;
+    final Duration intervalo = altaPrecisao
+        ? const Duration(seconds: 1)
+        : const Duration(seconds: 5);
 
     final LocationSettings configuracoes =
         defaultTargetPlatform == TargetPlatform.android
@@ -386,13 +440,25 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
             _posicoesGpsRecebidas++;
             _ultimaPosicaoGpsEm = DateTime.now();
             _ultimaPrecisaoGpsM = pos.accuracy;
+            final gpsPreparadoAgora = _aguardandoSinalGps &&
+                _preparoGps.observar(
+                  utilizavel: _posicaoServeParaRota(pos),
+                  timestamp: timestamp,
+                );
+            if (gpsPreparadoAgora) {
+              _aguardandoSinalGps = false;
+              _gpsProntoParaIniciar = true;
+              unawaited(_consultarClima(novoPonto));
+            }
 
             if (mounted) {
               setState(() {
                 _posicaoAtual = novoPonto;
                 _altitudeAtualM = pos.altitude;
                 _gpsAtivo = _posicaoServeParaRota(pos);
-                _statusGps = _statusDaPosicao(pos);
+                _statusGps = gpsPreparadoAgora
+                    ? 'GPS estável. Toque em Iniciar corrida.'
+                    : _statusDaPosicao(pos);
               });
               if (_mapaPronto) {
                 _mapController.move(novoPonto, 16.5);
@@ -512,6 +578,11 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
             setState(() {
               _gpsSub = null;
               _gpsStreamAtivo = false;
+              if (!_corridaIniciada) {
+                _preparoGps.reset();
+                _aguardandoSinalGps = true;
+                _gpsProntoParaIniciar = false;
+              }
               _gpsFalhou = true;
               _gpsAtivo = false;
               _statusGps = 'Falha no GPS. Toque para tentar novamente.';
@@ -522,6 +593,11 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
             setState(() {
               _gpsSub = null;
               _gpsStreamAtivo = false;
+              if (!_corridaIniciada) {
+                _preparoGps.reset();
+                _aguardandoSinalGps = true;
+                _gpsProntoParaIniciar = false;
+              }
               _gpsFalhou = true;
               _gpsAtivo = false;
               _statusGps = 'Rastreamento interrompido. Toque para retomar.';
@@ -550,12 +626,187 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
   }
 
   Future<void> _aoTocarStatusGps() async {
-    if (_precisaoLocalizacaoReduzida) {
+    if (_permissaoGpsNegadaPermanentemente) {
+      await Geolocator.openAppSettings();
+    } else if (_precisaoLocalizacaoReduzida) {
       await Geolocator.openAppSettings();
     } else if (_gpsFalhou) {
       await _iniciarGps();
     } else if (mounted) {
       setState(() => _mostrarDiagnosticoGps = !_mostrarDiagnosticoGps);
+    }
+  }
+
+  Future<void> _consultarClima(LatLng local) async {
+    if (!mounted || _buscandoClima) return;
+    setState(() {
+      _buscandoClima = true;
+      _erroClima = null;
+    });
+    try {
+      final clima = await _climaService.consultar(
+        latitude: local.latitude,
+        longitude: local.longitude,
+      );
+      if (!mounted) return;
+      setState(() => _climaCorrida = clima);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _erroClima = 'Clima indisponivel. Verifique a conexao.');
+    } finally {
+      if (mounted) setState(() => _buscandoClima = false);
+    }
+  }
+
+  Widget _construirClimaCorrida() {
+    final clima = _climaCorrida;
+    final resumo = clima == null
+        ? null
+        : clima.temperaturaC.round().toString() +
+              ' C, sensacao de ' +
+              clima.sensacaoC.round().toString() +
+              ' C, vento ' +
+              clima.ventoKmh.round().toString() +
+              ' km/h. ' +
+              clima.recomendacao;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _moveriaCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _moveriaBorda),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.wb_sunny_outlined, color: Colors.amberAccent),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'CLIMA NO LOCAL',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  _buscandoClima
+                      ? 'Consultando previsao publica...'
+                      : resumo ??
+                            _erroClima ??
+                            'A previsao aparece apos o GPS estabilizar.',
+                  style: const TextStyle(
+                    color: _moveriaTextoSuave,
+                    fontSize: 11,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                const Text(
+                  'Fonte: Open-Meteo',
+                  style: TextStyle(color: _moveriaTextoSuave, fontSize: 9),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Atualizar clima',
+            onPressed: _buscandoClima || _posicaoAtual == null
+                ? null
+                : () => _consultarClima(_posicaoAtual!),
+            icon: const Icon(Icons.refresh, size: 18),
+            color: _moveriaTextoSuave,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _construirPreparoGps() => Container(
+    margin: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: _moveriaCard,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(
+        color: _gpsProntoParaIniciar ? _moveriaLima : _moveriaBorda,
+      ),
+    ),
+    child: Row(
+      children: [
+        Icon(
+          _gpsProntoParaIniciar ? Icons.gps_fixed : Icons.gps_not_fixed,
+          color: _gpsProntoParaIniciar ? _moveriaLima : Colors.amberAccent,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _gpsProntoParaIniciar ? 'GPS PRONTO' : 'PREPARANDO SINAL GPS',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 3),
+              Text(
+                _gpsProntoParaIniciar
+                    ? 'Sinal estável. Toque em Iniciar corrida.'
+                    : 'Amostras válidas: ${_preparoGps.amostrasValidas}/${CorridaGpsReadiness.amostrasNecessarias}. ${_statusGps}',
+                style: const TextStyle(
+                  color: _moveriaTextoSuave,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _exportarDiagnosticoGps() async {
+    final agora = DateTime.now();
+    final idade = _ultimaPosicaoGpsEm == null
+        ? null
+        : agora.difference(_ultimaPosicaoGpsEm!).inSeconds;
+    final qualidade = CorridaQualidadeGps.avaliar(
+      recebidas: _posicoesGpsRecebidas,
+      descartadas: _posicoesGpsDescartadas,
+      lacunas: _lacunasGps,
+    );
+    final texto = [
+      'Moveria - Diagnostico tecnico de GPS',
+      'Gerado em: ${agora.toIso8601String()}',
+      'Stream: ${_gpsStreamAtivo ? 'ativo' : _gpsFalhou ? 'falhou' : 'inativo'}',
+      'Ultima posicao ha: ${idade == null ? 'nenhuma' : '$idade s'}',
+      'Precisao reportada: ${_ultimaPrecisaoGpsM?.toStringAsFixed(1) ?? 'indisponivel'} m',
+      'Amostras recebidas: $_posicoesGpsRecebidas',
+      'Amostras descartadas: $_posicoesGpsDescartadas',
+      'Lacunas acima de 30 s: $_lacunasGps',
+      'Pontos de rota gravados: ${_pontos.length}',
+      'Qualidade estimada: ${qualidade.rotulo} (${qualidade.pontuacao}/100)',
+      'Privacidade: coordenadas e trajeto foram omitidos.',
+    ].join('\n');
+    try {
+      await SharePlus.instance.share(
+        ShareParams(subject: 'Diagnostico GPS do Moveria', text: texto),
+      );
+    } catch (erro) {
+      if (mounted) {
+        showFToast(
+          context: context,
+          title: Text('Nao foi possivel exportar o diagnostico: $erro'),
+        );
+      }
     }
   }
 
@@ -597,6 +848,26 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
           _linhaDiagnosticoGps('Amostras descartadas', '$_posicoesGpsDescartadas'),
           _linhaDiagnosticoGps('Lacunas acima de 30 s', '$_lacunasGps'),
           _linhaDiagnosticoGps('Pontos gravados', '${_pontos.length}'),
+          _linhaDiagnosticoGps(
+            'Qualidade estimada',
+            '${CorridaQualidadeGps.avaliar(
+              recebidas: _posicoesGpsRecebidas,
+              descartadas: _posicoesGpsDescartadas,
+              lacunas: _lacunasGps,
+            ).rotulo} (${CorridaQualidadeGps.avaliar(
+              recebidas: _posicoesGpsRecebidas,
+              descartadas: _posicoesGpsDescartadas,
+              lacunas: _lacunasGps,
+            ).pontuacao}/100)',
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _exportarDiagnosticoGps,
+              icon: const Icon(Icons.ios_share, size: 16),
+              label: const Text('Exportar diagnostico sem rota'),
+            ),
+          ),
           const SizedBox(height: 4),
           const Text(
             'Descartes: precisão insuficiente, timestamp inválido ou salto improvável.',
@@ -689,11 +960,26 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
   }
 
   void _alternarPausa() {
+    if (!_stopwatch.isRunning &&
+        !_corridaIniciada &&
+        _tipoSelecionado.usaGps &&
+        !_gpsProntoParaIniciar) {
+      showFToast(
+        context: context,
+        title: const Text('Aguardando três amostras GPS válidas.'),
+      );
+      return;
+    }
+
     setState(() {
       _pausadoAutomaticamente = false;
       if (_stopwatch.isRunning) {
         _stopwatch.stop();
       } else {
+        if (!_corridaIniciada) {
+          _inicioCorrida = DateTime.now();
+          _corridaIniciada = true;
+        }
         _ultimoTick = DateTime.now();
         _stopwatch.start();
       }
@@ -1294,7 +1580,15 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
                           _pausadoAutomaticamente = false;
                           _pararGps();
                           _velocidadeAtualMs = _velocidadeEsteiraKmh / 3.6;
-                          if (!_stopwatch.isRunning) _stopwatch.start();
+                          _aguardandoSinalGps = false;
+                          _gpsProntoParaIniciar = true;
+                          if (!_stopwatch.isRunning) {
+                            if (!_corridaIniciada) {
+                              _inicioCorrida = DateTime.now();
+                              _corridaIniciada = true;
+                            }
+                            _stopwatch.start();
+                          }
                         } else if (_gpsSub == null) {
                           _iniciarGps();
                         }
@@ -1473,10 +1767,16 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
             ),
           if (!isIndoor && _mostrarDiagnosticoGps)
             _construirDiagnosticoGps(),
+          if (!isIndoor && !_corridaIniciada) _construirPreparoGps(),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                if (_tipoSelecionado.usaGps &&
+                    (_buscandoClima ||
+                        _climaCorrida != null ||
+                        _erroClima != null))
+                  _construirClimaCorrida(),
                 _construirPainelModo(),
                 Container(
                   padding: const EdgeInsets.all(16),
@@ -1560,7 +1860,17 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
                         prefix: Icon(
                           rodando ? FLucideIcons.pause : FLucideIcons.play,
                         ),
-                        child: Text(rodando ? 'Pausar' : 'Retomar'),
+                        child: Text(
+                          !_corridaIniciada &&
+                                  _tipoSelecionado.usaGps &&
+                                  !_gpsProntoParaIniciar
+                              ? 'Aguardando GPS'
+                              : rodando
+                              ? 'Pausar'
+                              : _corridaIniciada
+                              ? 'Retomar'
+                              : 'Iniciar corrida',
+                        ),
                       ),
                     ),
                     const SizedBox(width: 10),

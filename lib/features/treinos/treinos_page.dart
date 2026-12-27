@@ -266,6 +266,12 @@ class _TreinosPageState extends State<TreinosPage> {
             .where((treino) => treino.status == StatusTreino.concluido)
             .toList()
           ..sort((a, b) => b.dataHora.compareTo(a.dataHora));
+    final ultimoTreinoConcluido =
+        historicoRecente.isEmpty ? null : historicoRecente.first;
+    final sugerirReduzirVolume = sugerirReducaoVolumePorFadiga(
+      ultimoTreinoConcluido,
+      DateTime.now(),
+    );
     final exerciciosIniciais = ficha?.exercicios.map((exercicio) {
       ExercicioRealizado? anterior;
       for (final treino in historicoRecente) {
@@ -287,10 +293,15 @@ class _TreinosPageState extends State<TreinosPage> {
           final serieAnterior = anteriores.isEmpty
               ? null
               : anteriores[entry.key.clamp(0, anteriores.length - 1)];
+          final cargaAtual =
+              serieAnterior?.cargaKg ?? entry.value.cargaKg;
           return SerieExecucao(
-            cargaKg: serieAnterior?.cargaKg ?? entry.value.cargaKg,
+            cargaKg: cargaAtual,
             repeticoes: serieAnterior?.repeticoes ?? entry.value.repeticoes,
             tipo: entry.value.tipo,
+            cargaSugeridaKg: entry.value.tipo == TipoSerie.trabalho
+                ? sugerirProgressaoCarga(cargaAtual, serieAnterior?.rir)
+                : null,
           );
         }).toList(),
       );
@@ -302,6 +313,7 @@ class _TreinosPageState extends State<TreinosPage> {
           nomeTreino: nomeTreino,
           grupoMuscular: grupoMuscular,
           exerciciosIniciais: exerciciosIniciais,
+          sugerirReduzirVolume: sugerirReduzirVolume,
         ),
       ),
     );

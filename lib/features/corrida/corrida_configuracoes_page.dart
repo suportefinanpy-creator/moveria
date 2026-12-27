@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/moveria_design.dart';
 
 import 'package:forui/forui.dart';
+
+import 'corrida_config.dart';
 
 const Color _corCard = Color(0xFF151E28);
 const Color _corBorda = Color(0xFF2B3946);
@@ -33,6 +37,56 @@ class _CorridaConfiguracoesPageState extends State<CorridaConfiguracoesPage> {
   bool _notificacoes = true;
 
   @override
+  void initState() {
+    super.initState();
+    final config = CorridaConfigController.instance.config;
+    _unidadeDist = config.unidadeDistancia;
+    _unidadeRitmo = config.unidadeRitmo;
+    _unidadeVel = config.unidadeVelocidade;
+    _unidadePeso = config.unidadePeso;
+    _formatoHora = config.formatoHora;
+    _distParcial = config.distanciaParcial;
+    _alertasSonoros = config.alertasSonoros;
+    _alertasVoz = config.alertasVoz;
+    _parciaisAuto = config.parciaisAutomaticas;
+    _privacidadeInicioFim = config.privacidadeInicioFim;
+    _gpsAltaPrecisao = config.gpsAltaPrecisao;
+    _notificacoes = config.notificacoes;
+  }
+
+  void _atualizarConfiguracao(VoidCallback atualizar) {
+    setState(atualizar);
+    unawaited(_persistirConfiguracao());
+  }
+
+  Future<void> _persistirConfiguracao() async {
+    final config = CorridaConfig(
+      unidadeDistancia: _unidadeDist,
+      unidadeRitmo: _unidadeRitmo,
+      unidadeVelocidade: _unidadeVel,
+      unidadePeso: _unidadePeso,
+      formatoHora: _formatoHora,
+      distanciaParcial: _distParcial,
+      alertasSonoros: _alertasSonoros,
+      alertasVoz: _alertasVoz,
+      parciaisAutomaticas: _parciaisAuto,
+      privacidadeInicioFim: _privacidadeInicioFim,
+      gpsAltaPrecisao: _gpsAltaPrecisao,
+      notificacoes: _notificacoes,
+    );
+    try {
+      await CorridaConfigController.instance.atualizar(config);
+    } catch (erro) {
+      if (mounted) {
+        showFToast(
+          context: context,
+          title: Text('Nao foi possivel salvar as configuracoes: $erro'),
+        );
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return FScaffold(
       childPad: false,
@@ -43,40 +97,40 @@ class _CorridaConfiguracoesPageState extends State<CorridaConfiguracoesPage> {
             _drop('1. Unidade de distância', _unidadeDist, [
               'km',
               'milhas',
-            ], (v) => setState(() => _unidadeDist = v)),
+            ], (v) => _atualizarConfiguracao(() => _unidadeDist = v)),
             _drop('2. Unidade de ritmo', _unidadeRitmo, [
               'min/km',
               'min/milha',
-            ], (v) => setState(() => _unidadeRitmo = v)),
+            ], (v) => _atualizarConfiguracao(() => _unidadeRitmo = v)),
             _drop('3. Unidade de velocidade', _unidadeVel, [
               'km/h',
               'mph',
-            ], (v) => setState(() => _unidadeVel = v)),
+            ], (v) => _atualizarConfiguracao(() => _unidadeVel = v)),
             _drop('4. Unidade de peso', _unidadePeso, [
               'kg',
               'lb',
-            ], (v) => setState(() => _unidadePeso = v)),
+            ], (v) => _atualizarConfiguracao(() => _unidadePeso = v)),
             _drop('5. Formato de horário', _formatoHora, [
               '24h',
               '12h (AM/PM)',
-            ], (v) => setState(() => _formatoHora = v)),
+            ], (v) => _atualizarConfiguracao(() => _formatoHora = v)),
           ]),
           const SizedBox(height: 12),
           _secao('Treino, alertas e GPS', [
             _sw(
               '8. Alertas sonoros',
               _alertasSonoros,
-              (v) => setState(() => _alertasSonoros = v),
+              (v) => _atualizarConfiguracao(() => _alertasSonoros = v),
             ),
             _sw(
               '9. Alertas por voz',
               _alertasVoz,
-              (v) => setState(() => _alertasVoz = v),
+              (v) => _atualizarConfiguracao(() => _alertasVoz = v),
             ),
             _sw(
               '10. Parciais automáticas',
               _parciaisAuto,
-              (v) => setState(() => _parciaisAuto = v),
+              (v) => _atualizarConfiguracao(() => _parciaisAuto = v),
             ),
             MoveriaActionTile(
               title: const Text(
@@ -90,24 +144,24 @@ class _CorridaConfiguracoesPageState extends State<CorridaConfiguracoesPage> {
                   fontWeight: FontWeight.w800,
                 ),
               ),
-              onPress: () => setState(
+              onPress: () => _atualizarConfiguracao(
                 () => _distParcial = _distParcial == 1.0 ? 0.5 : 1.0,
               ),
             ),
             _sw(
               '12. Ocultar início/fim (privacidade)',
               _privacidadeInicioFim,
-              (v) => setState(() => _privacidadeInicioFim = v),
+              (v) => _atualizarConfiguracao(() => _privacidadeInicioFim = v),
             ),
             _sw(
-              '13. GPS de alta precisão',
+              '13. GPS de alta precisão (maior consumo)',
               _gpsAltaPrecisao,
-              (v) => setState(() => _gpsAltaPrecisao = v),
+              (v) => _atualizarConfiguracao(() => _gpsAltaPrecisao = v),
             ),
             _sw(
               '15. Notificações do módulo',
               _notificacoes,
-              (v) => setState(() => _notificacoes = v),
+              (v) => _atualizarConfiguracao(() => _notificacoes = v),
             ),
           ]),
           const SizedBox(height: 12),

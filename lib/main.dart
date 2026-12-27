@@ -19,14 +19,19 @@ import 'features/corrida/corrida_seguranca_page.dart';
 import 'features/historico/historico_page.dart';
 import 'features/sobre/sobre_page.dart';
 import 'features/perfil/perfil_page.dart';
+import 'features/corrida/corrida_config.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await MoveriaStore.instance.initialize();
+    final config = await MoveriaStore.instance.carregarConfigCorrida();
+    if (config != null) CorridaConfigController.instance.carregar(config);
   } catch (erro) {
     debugPrint('Falha ao abrir o armazenamento local: $erro');
   }
+  CorridaConfigController.instance.onPersistir =
+      MoveriaStore.instance.salvarConfigCorrida;
   runApp(const MoveriaApp());
 }
 

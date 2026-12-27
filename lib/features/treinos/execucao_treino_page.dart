@@ -37,12 +37,18 @@ class SerieExecucao {
     required this.repeticoes,
     this.tipo = TipoSerie.trabalho,
     this.concluida = false,
+    this.rpe,
+    this.rir,
+    this.cargaSugeridaKg,
   });
 
   double cargaKg;
   int repeticoes;
   final TipoSerie tipo;
   bool concluida;
+  int? rpe;
+  int? rir;
+  final double? cargaSugeridaKg;
 }
 
 class ExercicioExecucao {
@@ -65,11 +71,13 @@ class ExecucaoTreinoPage extends StatefulWidget {
     required this.nomeTreino,
     this.grupoMuscular = 'Superior',
     this.exerciciosIniciais,
+    this.sugerirReduzirVolume = false,
   });
 
   final String nomeTreino;
   final String grupoMuscular;
   final List<ExercicioExecucao>? exerciciosIniciais;
+  final bool sugerirReduzirVolume;
 
   @override
   State<ExecucaoTreinoPage> createState() => _ExecucaoTreinoPageState();
@@ -277,6 +285,8 @@ class _ExecucaoTreinoPageState extends State<ExecucaoTreinoPage> {
                       cargaKg: serie.cargaKg,
                       repeticoes: serie.repeticoes,
                       tipo: serie.tipo,
+                      rpe: serie.rpe,
+                      rir: serie.rir,
                     ),
                   )
                   .toList(),
@@ -516,6 +526,29 @@ class _ExecucaoTreinoPageState extends State<ExecucaoTreinoPage> {
             ),
           ),
 
+          if (widget.sugerirReduzirVolume)
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.amber.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.amber.withValues(alpha: 0.35)),
+              ),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.self_improvement, color: Colors.amberAccent),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Seu treino recente teve esforco muito alto. Se ainda estiver cansado, considere retirar uma serie por exercicio ou reduzir um pouco a carga hoje.',
+                      style: TextStyle(color: _moveriaTextoSuave, fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: SizedBox(
@@ -539,6 +572,7 @@ class _ExecucaoTreinoPageState extends State<ExecucaoTreinoPage> {
                 return _CardExercicioExecucao(
                   exercicio: exercicio,
                   onAlternarSerie: (serie) => _alternarSerie(exercicio, serie),
+                  onAtualizarEsforco: (_) => setState(() {}),
                   onAdicionarSerie: () {
                     setState(() {
                       final ultima = exercicio.series.isNotEmpty
@@ -646,11 +680,13 @@ class _CardExercicioExecucao extends StatelessWidget {
   const _CardExercicioExecucao({
     required this.exercicio,
     required this.onAlternarSerie,
+    required this.onAtualizarEsforco,
     required this.onAdicionarSerie,
   });
 
   final ExercicioExecucao exercicio;
   final ValueChanged<SerieExecucao> onAlternarSerie;
+  final ValueChanged<SerieExecucao> onAtualizarEsforco;
   final VoidCallback onAdicionarSerie;
 
   @override
@@ -820,6 +856,86 @@ class _CardExercicioExecucao extends StatelessWidget {
                                 : _moveriaTextoSuave,
                           ),
                         ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 34, top: 2),
+                    child: Wrap(
+                      spacing: 12,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        DropdownButton<int>(
+                          isDense: true,
+                          value: exercicio.series[i].rpe ?? -1,
+                          dropdownColor: _moveriaCard,
+                          underline: const SizedBox.shrink(),
+                          style: const TextStyle(
+                            color: _moveriaTextoSuave,
+                            fontSize: 11,
+                          ),
+                          items: [
+                            const DropdownMenuItem(
+                              value: -1,
+                              child: Text('RPE -'),
+                            ),
+                            for (var valor = 1; valor <= 10; valor++)
+                              DropdownMenuItem(
+                                value: valor,
+                                child: Text('RPE $valor'),
+                              ),
+                          ],
+                          onChanged: (valor) {
+                            exercicio.series[i].rpe =
+                                valor == null || valor < 1 ? null : valor;
+                            onAtualizarEsforco(exercicio.series[i]);
+                          },
+                        ),
+                        DropdownButton<int>(
+                          isDense: true,
+                          value: exercicio.series[i].rir ?? -1,
+                          dropdownColor: _moveriaCard,
+                          underline: const SizedBox.shrink(),
+                          style: const TextStyle(
+                            color: _moveriaTextoSuave,
+                            fontSize: 11,
+                          ),
+                          items: [
+                            const DropdownMenuItem(
+                              value: -1,
+                              child: Text('RIR -'),
+                            ),
+                            for (var valor = 0; valor <= 5; valor++)
+                              DropdownMenuItem(
+                                value: valor,
+                                child: Text('RIR $valor'),
+                              ),
+                          ],
+                          onChanged: (valor) {
+                            exercicio.series[i].rir =
+                                valor == null || valor < 0 ? null : valor;
+                            onAtualizarEsforco(exercicio.series[i]);
+                          },
+                        ),
+                        if (exercicio.series[i].cargaSugeridaKg != null &&
+                            exercicio.series[i].cargaKg <
+                                exercicio.series[i].cargaSugeridaKg! &&
+                            !exercicio.series[i].concluida)
+                          TextButton.icon(
+                            onPressed: () {
+                              exercicio.series[i].cargaKg =
+                                  exercicio.series[i].cargaSugeridaKg!;
+                              onAtualizarEsforco(exercicio.series[i]);
+                            },
+                            icon: const Icon(Icons.trending_up, size: 14),
+                            label: Text(
+                              'Sugestao: ' +
+                                  exercicio.series[i].cargaSugeridaKg!
+                                      .toStringAsFixed(1) +
+                                  ' kg',
+                            ),
+                          ),
                       ],
                     ),
                   ),
