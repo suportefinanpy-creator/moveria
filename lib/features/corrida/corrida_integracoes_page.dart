@@ -13,7 +13,6 @@ import '../../data/moveria_store.dart';
 import 'corrida_registro_modelos.dart';
 import 'health_sync_service.dart';
 
-const Color _corFundo = Color(0xFF0C1219);
 const Color _corCard = Color(0xFF151E28);
 const Color _corBorda = Color(0xFF2B3946);
 const Color _corTextoSuave = Color(0xFFA0ADB9);
