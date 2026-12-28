@@ -77,7 +77,7 @@ class CorridaClimaService {
         .timeout(const Duration(seconds: 8));
     if (response.statusCode != 200) {
       throw FormatException(
-        'Servico de clima respondeu ' + response.statusCode.toString() + '.',
+        'Servico de clima respondeu ${response.statusCode}.',
       );
     }
 
@@ -91,7 +91,7 @@ class CorridaClimaService {
       final raw = current[key];
       if (raw is num && raw.isFinite) return raw.toDouble();
       if (fallback != null) return fallback;
-      throw FormatException('Campo de clima ausente: ' + key + '.');
+      throw FormatException('Campo de clima ausente: $key.');
     }
 
     final temperatura = value('temperature_2m');

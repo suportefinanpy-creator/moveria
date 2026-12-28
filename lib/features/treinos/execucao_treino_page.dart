@@ -930,10 +930,8 @@ class _CardExercicioExecucao extends StatelessWidget {
                             },
                             icon: const Icon(Icons.trending_up, size: 14),
                             label: Text(
-                              'Sugestao: ' +
-                                  exercicio.series[i].cargaSugeridaKg!
-                                      .toStringAsFixed(1) +
-                                  ' kg',
+                              'Sugestao: ${exercicio.series[i].cargaSugeridaKg!
+                                      .toStringAsFixed(1)} kg',
                             ),
                           ),
                       ],

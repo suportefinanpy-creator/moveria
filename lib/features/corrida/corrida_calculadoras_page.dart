@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 
+import '../../data/moveria_store.dart';
+
 const Color _corCard = Color(0xFF151E28);
 const Color _corBorda = Color(0xFF2B3946);
 const Color _corTextoSuave = Color(0xFFA0ADB9);
@@ -21,11 +23,10 @@ class CorridaCalculadorasPage extends StatefulWidget {
 class _CorridaCalculadorasPageState extends State<CorridaCalculadorasPage> {
   _CategoriaCalc _categoria = _CategoriaCalc.basicas;
 
-  // Entradas gerais
   final _distCtrl = TextEditingController(text: '10');
   final _tempoMinCtrl = TextEditingController(text: '50');
   final _paceMinCtrl = TextEditingController(text: '5.0');
-  final _velKmhCtrl = TextEditingController(text: '12');
+  final _velKmhCtrl = TextEditingController(text: '12.0');
   final _fcMaxCtrl = TextEditingController(text: '190');
   final _elevacaoCtrl = TextEditingController(text: '150');
   final _diasSemanaCtrl = TextEditingController(text: '4');
@@ -46,6 +47,79 @@ class _CorridaCalculadorasPageState extends State<CorridaCalculadorasPage> {
 
   double _num(TextEditingController c, double padrao) {
     return double.tryParse(c.text.replaceAll(',', '.')) ?? padrao;
+  }
+
+  /// Mantém Distância, Tempo, Pace e Velocidade sincronizados automaticamente
+  void _aoAlterarDistanciaOuTempo() {
+    final d = _num(_distCtrl, 0);
+    final t = _num(_tempoMinCtrl, 0);
+    if (d > 0 && t > 0) {
+      final novoPace = t / d;
+      final novaVel = d / (t / 60.0);
+      _paceMinCtrl.text = novoPace.toStringAsFixed(2);
+      _velKmhCtrl.text = novaVel.toStringAsFixed(2);
+    }
+    setState(() {});
+  }
+
+  void _aoAlterarPace() {
+    final p = _num(_paceMinCtrl, 0);
+    final d = _num(_distCtrl, 0);
+    if (p > 0) {
+      _velKmhCtrl.text = (60.0 / p).toStringAsFixed(2);
+      if (d > 0) {
+        _tempoMinCtrl.text = (d * p).toStringAsFixed(1);
+      }
+    }
+    setState(() {});
+  }
+
+  void _aoAlterarVelocidade() {
+    final v = _num(_velKmhCtrl, 0);
+    final d = _num(_distCtrl, 0);
+    if (v > 0) {
+      final p = 60.0 / v;
+      _paceMinCtrl.text = p.toStringAsFixed(2);
+      if (d > 0) {
+        _tempoMinCtrl.text = (d * p).toStringAsFixed(1);
+      }
+    }
+    setState(() {});
+  }
+
+  Future<void> _puxarUltimaCorrida() async {
+    try {
+      final corridas = await MoveriaStore.instance.listarCorridas();
+      if (!mounted) return;
+      if (corridas.isEmpty) {
+        showFToast(
+          context: context,
+          title: const Text('Nenhuma corrida salva para importar ainda.'),
+        );
+        return;
+      }
+
+      final ultima = corridas.first;
+      final dist = ultima.distanciaTotalKm;
+      final min = ultima.tempoTotal.inSeconds / 60.0;
+
+      setState(() {
+        _distCtrl.text = dist.toStringAsFixed(2);
+        _tempoMinCtrl.text = min.toStringAsFixed(1);
+        _elevacaoCtrl.text = ultima.elevacaoAcumuladaM.round().toString();
+        if (dist > 0 && min > 0) {
+          _paceMinCtrl.text = (min / dist).toStringAsFixed(2);
+          _velKmhCtrl.text = (dist / (min / 60.0)).toStringAsFixed(2);
+        }
+      });
+
+      showFToast(
+        context: context,
+        title: Text(
+          'Dados importados: ${dist.toStringAsFixed(2)} km em ${min.round()} min.',
+        ),
+      );
+    } catch (_) {}
   }
 
   String _fmtTempoMin(double minutos) {
@@ -78,7 +152,7 @@ class _CorridaCalculadorasPageState extends State<CorridaCalculadorasPage> {
   /// Estimativa simplificada de VO2max / VDOT (Jack Daniels)
   double _estimarVdot(double distKm, double tempoMin) {
     if (distKm <= 0 || tempoMin <= 0) return 0;
-    final v = (distKm * 1000) / tempoMin; // metros por minuto
+    final v = (distKm * 1000) / tempoMin;
     final pctMax =
         0.8 +
         0.1894393 * math.exp(-0.012778 * tempoMin) +
@@ -98,7 +172,6 @@ class _CorridaCalculadorasPageState extends State<CorridaCalculadorasPage> {
     final diasSem = _num(_diasSemanaCtrl, 4);
     final kmTreino = _num(_kmTreinoCtrl, 8);
 
-    // 1 a 9 e 21, 22
     final paceCalc = dist > 0 ? tempoMin / dist : 0.0;
     final velCalc = tempoMin > 0 ? dist / (tempoMin / 60.0) : 0.0;
     final kmhDePace = paceMin > 0 ? 60.0 / paceMin : 0.0;
@@ -108,19 +181,16 @@ class _CorridaCalculadorasPageState extends State<CorridaCalculadorasPage> {
     final tempoPorDist = dist * paceMin;
     final distNoRitmo = velKmh > 0 ? (velKmh * (tempoMin / 60.0)) : 0.0;
 
-    // 10 a 14 (Riegel)
     final prev5k = _preverRiegel(dist, tempoMin, 5);
     final prev10k = _preverRiegel(dist, tempoMin, 10);
     final prev21k = _preverRiegel(dist, tempoMin, 21.0975);
     final prev42k = _preverRiegel(dist, tempoMin, 42.195);
 
-    // 17 a 20 e 23 a 25
     final vdot = _estimarVdot(dist, tempoMin);
     final volumeSemanal = diasSem * kmTreino;
     final ganhoPorKm = dist > 0 ? elevM / dist : 0.0;
-    final pace1Metade =
-        paceCalc * 1.02; // Pace negativo: 2% mais lento no início
-    final pace2Metade = paceCalc * 0.98; // e 2% mais rápido no fim
+    final pace1Metade = paceCalc * 1.02;
+    final pace2Metade = paceCalc * 0.98;
     final recuperacaoIntervaloMin = (paceCalc * 0.5).clamp(0.5, 5.0);
 
     return FScaffold(
@@ -128,9 +198,9 @@ class _CorridaCalculadorasPageState extends State<CorridaCalculadorasPage> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // Abas de categoria
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
               _chipCat('Básicas & Conversões', _CategoriaCalc.basicas),
               _chipCat('Provas & Previsões', _CategoriaCalc.provas),
@@ -139,7 +209,7 @@ class _CorridaCalculadorasPageState extends State<CorridaCalculadorasPage> {
           ),
           const SizedBox(height: 14),
 
-          // Painel de entradas
+          // Painel de entradas sincronizadas
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
@@ -150,29 +220,68 @@ class _CorridaCalculadorasPageState extends State<CorridaCalculadorasPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'PARÂMETROS BASE',
-                  style: TextStyle(
-                    fontSize: 11,
-                    letterSpacing: 1,
-                    fontWeight: FontWeight.w700,
-                    color: _corTextoSuave,
-                  ),
-                ),
-                const SizedBox(height: 10),
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Expanded(child: _campo('Distância (km)', _distCtrl)),
-                    const SizedBox(width: 10),
-                    Expanded(child: _campo('Tempo (min)', _tempoMinCtrl)),
+                    const Text(
+                      'PARÂMETROS BASE',
+                      style: TextStyle(
+                        fontSize: 11,
+                        letterSpacing: 1,
+                        fontWeight: FontWeight.w700,
+                        color: _corTextoSuave,
+                      ),
+                    ),
+                    FButton(
+                      variant: .outline,
+                      size: .sm,
+                      onPress: _puxarUltimaCorrida,
+                      prefix: const Icon(FLucideIcons.download, size: 13),
+                      child: const Text(
+                        'Puxar última corrida',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    Expanded(child: _campo('Pace (min/km)', _paceMinCtrl)),
+                    Expanded(
+                      child: _campo(
+                        'Distância (km)',
+                        _distCtrl,
+                        onChange: _aoAlterarDistanciaOuTempo,
+                      ),
+                    ),
                     const SizedBox(width: 10),
-                    Expanded(child: _campo('Velocidade (km/h)', _velKmhCtrl)),
+                    Expanded(
+                      child: _campo(
+                        'Tempo (min)',
+                        _tempoMinCtrl,
+                        onChange: _aoAlterarDistanciaOuTempo,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _campo(
+                        'Pace (min/km)',
+                        _paceMinCtrl,
+                        onChange: _aoAlterarPace,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _campo(
+                        'Velocidade (km/h)',
+                        _velKmhCtrl,
+                        onChange: _aoAlterarVelocidade,
+                      ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 10),
@@ -312,9 +421,16 @@ class _CorridaCalculadorasPageState extends State<CorridaCalculadorasPage> {
     );
   }
 
-  Widget _campo(String label, TextEditingController ctrl) {
+  Widget _campo(
+    String label,
+    TextEditingController ctrl, {
+    VoidCallback? onChange,
+  }) {
     return FTextField(
-      control: .managed(controller: ctrl, onChange: (_) => setState(() {})),
+      control: .managed(
+        controller: ctrl,
+        onChange: (_) => onChange != null ? onChange() : setState(() {}),
+      ),
       label: Text(label),
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
     );

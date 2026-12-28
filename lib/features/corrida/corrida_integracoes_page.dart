@@ -1,15 +1,14 @@
 import 'dart:convert';
 
 import 'package:file_picker/file_picker.dart';
-
-import '../../theme/moveria_design.dart';
-
+import 'package:material_ui/material_ui.dart';
 import 'package:forui/forui.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:material_ui/material_ui.dart';
+
 import 'package:xml/xml.dart';
 
 import '../../data/moveria_store.dart';
+import '../../theme/moveria_design.dart';
 import 'corrida_registro_modelos.dart';
 import 'health_sync_service.dart';
 
@@ -159,7 +158,7 @@ class _CorridaIntegracoesPageState extends State<CorridaIntegracoesPage> {
         });
         showFToast(
           context: context,
-          title: Text(
+          title: const Text(
             'Não foi possível acessar o serviço de saúde. Verifique as permissões.',
           ),
         );
@@ -229,10 +228,17 @@ class _CorridaIntegracoesPageState extends State<CorridaIntegracoesPage> {
       if (arquivo == null || !mounted) return;
       final tamanhoArquivo = arquivo.lengthSync() ?? await arquivo.length();
       if (!mounted) return;
-      if (tamanhoArquivo != null && tamanhoArquivo > 100 * 1024 * 1024) {
+      if (tamanhoArquivo == null) {
         showFToast(
           context: context,
-          title: Text('O arquivo excede o limite de 100 MB.'),
+          title: const Text('Nao foi possivel verificar o tamanho do GPX.'),
+        );
+        return;
+      }
+      if (tamanhoArquivo > 100 * 1024 * 1024) {
+        showFToast(
+          context: context,
+          title: const Text('O arquivo excede o limite de 100 MB.'),
         );
         return;
       }
@@ -572,7 +578,8 @@ class _CorridaIntegracoesPageState extends State<CorridaIntegracoesPage> {
                   style: const TextStyle(color: _corTextoSuave, fontSize: 11),
                 ),
                 trailing: FButton(
-                  variant: .destructive,
+                  variant: p.conectada ? .destructive : .outline,
+                  size: .sm,
                   onPress: () => _alternarConexao(p),
                   child: Text(
                     p.conectada ? 'Desconectar' : 'Conectar',

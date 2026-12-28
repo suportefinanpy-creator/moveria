@@ -48,6 +48,7 @@ dependencies:
   xml: ^7.2.0
   forui: 0.28.1
 
+  shared_preferences: any
 dev_dependencies:
   flutter_test:
     sdk: flutter

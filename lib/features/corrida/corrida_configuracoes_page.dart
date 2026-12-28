@@ -1,11 +1,9 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-
-import '../../theme/moveria_design.dart';
-
 import 'package:forui/forui.dart';
 
+import '../../theme/moveria_design.dart';
 import 'corrida_config.dart';
 
 const Color _corCard = Color(0xFF151E28);
@@ -80,7 +78,7 @@ class _CorridaConfiguracoesPageState extends State<CorridaConfiguracoesPage> {
       if (mounted) {
         showFToast(
           context: context,
-          title: Text('Nao foi possivel salvar as configuracoes: $erro'),
+          title: Text('Não foi possível salvar as configurações: $erro'),
         );
       }
     }
@@ -173,7 +171,7 @@ class _CorridaConfiguracoesPageState extends State<CorridaConfiguracoesPage> {
               '16. Metas padrão & 17. Preferências do dashboard',
             ),
             _acao(
-              FLucideIcons.circleHelp,
+              FLucideIcons.shieldCheck,
               '18. Gerenciamento de dados pessoais',
             ),
             _acao(FLucideIcons.download, '19. Exportar meus dados (JSON/CSV)'),

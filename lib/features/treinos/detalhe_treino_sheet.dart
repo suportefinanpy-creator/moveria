@@ -1,8 +1,7 @@
-import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:forui/forui.dart';
 
@@ -1170,7 +1169,7 @@ class _LinhaSerie extends StatelessWidget {
     );
 
     final detalhesEsforco = <String>[
-      if (rotuloTipo != null) rotuloTipo,
+      ?rotuloTipo,
       if (serie.rpe != null) 'RPE ${serie.rpe}',
       if (serie.rir != null) 'RIR ${serie.rir}',
     ].join(' · ');

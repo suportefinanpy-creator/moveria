@@ -41,7 +41,7 @@ class MoveriaDialog extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
               ],
-              if (content != null) content!,
+              ?content,
               if (actions.isNotEmpty) ...[
                 const SizedBox(height: 20),
                 Align(

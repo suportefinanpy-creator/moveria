@@ -72,7 +72,7 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
   bool _emBlocoForte = true;
   int _contadorTiros = 0;
   int _duracaoTiroSeg = 60;
-  int _duracaoRecSeg = 60;
+  final int _duracaoRecSeg = 60;
   double _restanteBlocoSeg = 60.0;
 
   // --- RITMO ALVO / PROVA: parâmetros ajustáveis ao vivo ---
@@ -662,13 +662,7 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
     final clima = _climaCorrida;
     final resumo = clima == null
         ? null
-        : clima.temperaturaC.round().toString() +
-              ' C, sensacao de ' +
-              clima.sensacaoC.round().toString() +
-              ' C, vento ' +
-              clima.ventoKmh.round().toString() +
-              ' km/h. ' +
-              clima.recomendacao;
+        : '${clima.temperaturaC.round()} C, sensacao de ${clima.sensacaoC.round()} C, vento ${clima.ventoKmh.round()} km/h. ${clima.recomendacao}';
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
@@ -760,7 +754,7 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
               Text(
                 _gpsProntoParaIniciar
                     ? 'Sinal estável. Toque em Iniciar corrida.'
-                    : 'Amostras válidas: ${_preparoGps.amostrasValidas}/${CorridaGpsReadiness.amostrasNecessarias}. ${_statusGps}',
+                    : 'Amostras válidas: ${_preparoGps.amostrasValidas}/${CorridaGpsReadiness.amostrasNecessarias}. $_statusGps',
                 style: const TextStyle(
                   color: _moveriaTextoSuave,
                   fontSize: 11,
@@ -1114,10 +1108,12 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
         : _ritmoMedioSegPorKm;
     if (atual <= 0) return 'Aguardando movimento para comparar ritmo...';
     final diff = atual - _ritmoAlvoSegPorKm;
-    if (diff.abs() <= 5)
+    if (diff.abs() <= 5) {
       return 'No ritmo alvo (${_formatarRitmo(_ritmoAlvoSegPorKm)})';
-    if (diff > 5)
+    }
+    if (diff > 5) {
       return 'Acelere ${diff}s/km (alvo ${_formatarRitmo(_ritmoAlvoSegPorKm)})';
+    }
     return 'Segure ${diff.abs()}s/km (alvo ${_formatarRitmo(_ritmoAlvoSegPorKm)})';
   }
 
@@ -1328,8 +1324,9 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
                             15,
                             600,
                           );
-                          if (_emBlocoForte)
+                          if (_emBlocoForte) {
                             _restanteBlocoSeg = _duracaoTiroSeg.toDouble();
+                          }
                         }),
                       ),
                       const SizedBox(width: 6),
@@ -1340,8 +1337,9 @@ class _ExecucaoCorridaPageState extends State<ExecucaoCorridaPage>
                             15,
                             600,
                           );
-                          if (_emBlocoForte)
+                          if (_emBlocoForte) {
                             _restanteBlocoSeg = _duracaoTiroSeg.toDouble();
+                          }
                         }),
                       ),
                     ],

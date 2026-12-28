@@ -1,10 +1,9 @@
 import 'package:material_ui/material_ui.dart';
-
-import '../../theme/moveria_design.dart';
-
 import 'package:forui/forui.dart';
 
 import '../../data/moveria_store.dart';
+import '../../theme/moveria_design.dart';
+import 'corrida_clima_service.dart';
 import 'corrida_graficos.dart';
 import 'corrida_mapa_resumo_page.dart';
 import 'corrida_modelos.dart';
@@ -15,6 +14,13 @@ const Color _corCard = Color(0xFF151E28);
 const Color _corBorda = Color(0xFF2B3946);
 const Color _corTextoSuave = Color(0xFFA0ADB9);
 const Color _corLima = Color(0xFF70D8CB);
+const Color _corOuroPR = Color(0xFFFFC857);
+
+String _formatarRitmoRecorde(int segundosPorKm) {
+  final minutos = segundosPorKm ~/ 60;
+  final segundos = (segundosPorKm % 60).toString().padLeft(2, '0');
+  return '$minutos:$segundos /km';
+}
 
 enum _FiltroGrafico { volume, desempenho, comparativos, distribuicao }
 
@@ -32,6 +38,10 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
   _FiltroGrafico _filtroAtivo = _FiltroGrafico.volume;
   final List<SessaoCorrida> _corridasSalvas = [];
 
+  final CorridaClimaService _climaService = CorridaClimaService();
+  ClimaCorrida? _climaAtual;
+  bool _carregandoClima = false;
+
   @override
   void initState() {
     super.initState();
@@ -42,6 +52,7 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
   @override
   void dispose() {
     MoveriaStore.revision.removeListener(_aoMudarDados);
+    _climaService.dispose();
     super.dispose();
   }
 
@@ -50,15 +61,46 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
   Future<void> _carregarCorridas() async {
     try {
       final corridas = await MoveriaStore.instance.listarCorridas();
-      if (mounted) {
-        setState(() {
-          _corridasSalvas
-            ..clear()
-            ..addAll(corridas);
-        });
-      }
+      if (!mounted) return;
+      setState(() {
+        _corridasSalvas
+          ..clear()
+          ..addAll(corridas);
+      });
+      await _atualizarClima();
     } catch (erro) {
       if (mounted) _mostrarErroArmazenamento(erro);
+    }
+  }
+
+  Future<void> _atualizarClima() async {
+    if (_carregandoClima) return;
+    setState(() => _carregandoClima = true);
+
+    try {
+      // Usa a última coordenada registrada pelo usuário ou padrão Jacareí/SP
+      double lat = -23.3050;
+      double lon = -45.9658;
+      for (final c in _corridasSalvas) {
+        if (c.pontos.isNotEmpty) {
+          lat = c.pontos.last.coordenada.latitude;
+          lon = c.pontos.last.coordenada.longitude;
+          break;
+        }
+      }
+
+      final clima = await _climaService.consultar(
+        latitude: lat,
+        longitude: lon,
+      );
+      if (mounted) {
+        setState(() {
+          _climaAtual = clima;
+          _carregandoClima = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _carregandoClima = false);
     }
   }
 
@@ -153,7 +195,87 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
     }
     if (!mounted) return;
     setState(() => _corridasSalvas.removeAt(index));
-    showFToast(context: context, title: Text('Corrida excluída.'));
+    showFToast(context: context, title: const Text('Corrida excluída.'));
+  }
+
+  /// Extrai recordes pessoais automáticos (1 km, 5 km, 10 km) das corridas salvas
+  List<RecordeCorrida> _calcularRecordesAutomaticos() {
+    int? melhor1kSeg;
+    DateTime? data1k;
+    int? melhor5kSeg;
+    DateTime? data5k;
+    int? melhor10kSeg;
+    DateTime? data10k;
+
+    for (final c in _corridasSalvas) {
+      // Melhor 1 km via parciais ou ritmo médio
+      for (final p in c.parciaisKm) {
+        if (p.ritmoSegPorKm > 0 &&
+            (melhor1kSeg == null || p.ritmoSegPorKm < melhor1kSeg)) {
+          melhor1kSeg = p.ritmoSegPorKm;
+          data1k = c.dataHora;
+        }
+      }
+      if (c.distanciaTotalKm >= 1.0 && c.ritmoMedioSegPorKm > 0) {
+        if (melhor1kSeg == null || c.ritmoMedioSegPorKm < melhor1kSeg) {
+          melhor1kSeg = c.ritmoMedioSegPorKm;
+          data1k = c.dataHora;
+        }
+      }
+
+      // Melhor 5 km (tempo proporcional se passou de 5 km)
+      if (c.distanciaTotalKm >= 5.0 && c.tempoTotal.inSeconds > 0) {
+        final tempo5k = ((c.tempoTotal.inSeconds / c.distanciaTotalKm) * 5.0)
+            .round();
+        if (melhor5kSeg == null || tempo5k < melhor5kSeg) {
+          melhor5kSeg = tempo5k;
+          data5k = c.dataHora;
+        }
+      }
+
+      // Melhor 10 km
+      if (c.distanciaTotalKm >= 10.0 && c.tempoTotal.inSeconds > 0) {
+        final tempo10k = ((c.tempoTotal.inSeconds / c.distanciaTotalKm) * 10.0)
+            .round();
+        if (melhor10kSeg == null || tempo10k < melhor10kSeg) {
+          melhor10kSeg = tempo10k;
+          data10k = c.dataHora;
+        }
+      }
+    }
+
+    final recordes = <RecordeCorrida>[];
+    if (melhor1kSeg != null && data1k != null) {
+      recordes.add(
+        RecordeCorrida(
+          prova: '1 km',
+          tempo: _formatarTempo(Duration(seconds: melhor1kSeg)),
+          ritmo: _formatarRitmoRecorde(melhor1kSeg),
+          data: data1k,
+        ),
+      );
+    }
+    if (melhor5kSeg != null && data5k != null) {
+      recordes.add(
+        RecordeCorrida(
+          prova: '5 km',
+          tempo: _formatarTempo(Duration(seconds: melhor5kSeg)),
+          ritmo: _formatarRitmoRecorde(melhor5kSeg ~/ 5),
+          data: data5k,
+        ),
+      );
+    }
+    if (melhor10kSeg != null && data10k != null) {
+      recordes.add(
+        RecordeCorrida(
+          prova: '10 km',
+          tempo: _formatarTempo(Duration(seconds: melhor10kSeg)),
+          ritmo: _formatarRitmoRecorde(melhor10kSeg ~/ 10),
+          data: data10k,
+        ),
+      );
+    }
+    return recordes;
   }
 
   ResumoDashboardCorrida _calcularResumoAtual() {
@@ -165,23 +287,47 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
     }
 
     final base = ResumoDashboardCorrida.vazio();
+    final agora = DateTime.now();
+    final inicioSemana = DateTime(
+      agora.year,
+      agora.month,
+      agora.day,
+    ).subtract(Duration(days: agora.weekday - 1));
+    final inicioMes = DateTime(agora.year, agora.month, 1);
+    final inicioAno = DateTime(agora.year, 1, 1);
+
+    double kmSemana = 0;
+    double kmMes = 0;
+    double kmAno = 0;
     double kmTotal = 0;
+
     int tempoTotalSeg = 0;
     int melhorRitmo = 0;
     double maiorDist = 0;
     int maiorDuracaoMin = 0;
-    int calorias = 0;
-    double elevacao = 0;
-    final diasUnicos = <String>{};
+    int caloriasMes = 0;
+    double elevacaoTotal = 0;
+    final diasUnicosMes = <String>{};
 
     for (final c in _corridasSalvas) {
       kmTotal += c.distanciaTotalKm;
       tempoTotalSeg += c.tempoTotal.inSeconds;
-      calorias += c.caloriasEstimadas;
-      elevacao += c.elevacaoAcumuladaM;
-      diasUnicos.add(
-        '${c.dataHora.year}-${c.dataHora.month}-${c.dataHora.day}',
-      );
+      elevacaoTotal += c.elevacaoAcumuladaM;
+
+      // Filtros reais por período
+      if (!c.dataHora.isBefore(inicioSemana)) {
+        kmSemana += c.distanciaTotalKm;
+      }
+      if (!c.dataHora.isBefore(inicioMes)) {
+        kmMes += c.distanciaTotalKm;
+        caloriasMes += c.caloriasEstimadas;
+        diasUnicosMes.add(
+          '${c.dataHora.year}-${c.dataHora.month}-${c.dataHora.day}',
+        );
+      }
+      if (!c.dataHora.isBefore(inicioAno)) {
+        kmAno += c.distanciaTotalKm;
+      }
 
       if (c.distanciaTotalKm > maiorDist) maiorDist = c.distanciaTotalKm;
       final durMin = (c.tempoTotal.inSeconds / 60).round();
@@ -199,10 +345,15 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
     final velMedia = tempoTotalSeg > 0 ? kmTotal / (tempoTotalSeg / 3600) : 0.0;
     final ultima = _corridasSalvas.first;
 
+    // Média real de treinos por semana desde a primeira corrida registrada
+    final maisAntiga = _corridasSalvas.last.dataHora;
+    final semanasAtivas =
+        ((agora.difference(maisAntiga).inDays + 1) / 7.0).clamp(1.0, 520.0);
+
     return ResumoDashboardCorrida(
-      kmMes: kmTotal,
-      kmSemana: kmTotal,
-      kmAno: kmTotal,
+      kmMes: kmMes,
+      kmSemana: kmSemana,
+      kmAno: kmAno,
       totalCorridas: qtd,
       tempoTotalMin: tempoTotalMin,
       ritmoMedioSegPorKm: ritmoMedio,
@@ -210,16 +361,16 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
       maiorDistanciaKm: maiorDist,
       maiorDuracaoMin: maiorDuracaoMin,
       mediaKmPorTreino: kmTotal / qtd,
-      mediaTreinosPorSemana: qtd.toDouble(),
-      caloriasTotaisMes: calorias,
+      mediaTreinosPorSemana: qtd / semanasAtivas,
+      caloriasTotaisMes: caloriasMes,
       fcMediaBpm: base.fcMediaBpm,
       fcMaxBpm: base.fcMaxBpm,
       velocidadeMediaKmh: velMedia,
-      elevacaoPositivaM: elevacao.round(),
-      diasAtivosMes: diasUnicos.length,
+      elevacaoPositivaM: elevacaoTotal.round(),
+      diasAtivosMes: diasUnicosMes.length,
       sequenciaMetas: base.sequenciaMetas,
       percentualPlanejamento: base.percentualPlanejamento,
-      recordesRecentes: base.recordesRecentes,
+      recordesRecentes: _calcularRecordesAutomaticos(),
       kmPorDia: _corridasSalvas
           .take(7)
           .toList()
@@ -288,8 +439,9 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
       alertas: base.alertas,
       sugestaoRecuperacao: base.sugestaoRecuperacao,
       resumoSemanaTexto:
-          'Você já registrou $qtd corrida(s), totalizando ${kmTotal.toStringAsFixed(2)} km '
-          'com ritmo médio de ${ResumoDashboardCorrida.formatarRitmo(ritmoMedio)}.',
+          'Nesta semana você correu ${kmSemana.toStringAsFixed(2)} km '
+          '(${kmMes.toStringAsFixed(1)} km no mês) com ritmo médio de '
+          '${ResumoDashboardCorrida.formatarRitmo(ritmoMedio)}.',
     );
   }
 
@@ -330,6 +482,12 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
           ],
         ),
         const SizedBox(height: 16),
+
+        // Card de Clima em Tempo Real antes de correr
+        if (_climaAtual != null) ...[
+          _CardClimaAgora(clima: _climaAtual!),
+          const SizedBox(height: 12),
+        ],
 
         // Resumo da semana
         Container(
@@ -376,7 +534,7 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
                 etiqueta: 'ÚLTIMA CORRIDA',
                 titulo: d.ultimaCorridaTitulo,
                 subtitulo: d.ultimaCorridaSubtitulo,
-                icone: FLucideIcons.circleHelp,
+                icone: FLucideIcons.footprints,
                 cor: _corLima,
               ),
             ),
@@ -391,7 +549,27 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
           kmMes: d.kmMes,
           metaMes: d.metaMensalKm,
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 16),
+
+        // Recordes Pessoais (PRs) Automáticos
+        if (d.recordesRecentes.isNotEmpty) ...[
+          const _SecaoTitulo('Recordes pessoais (PRs)'),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              for (var i = 0; i < d.recordesRecentes.length; i++) ...[
+                if (i > 0) const SizedBox(width: 10),
+                Expanded(
+                  child: _CardRecordePR(
+                    recorde: d.recordesRecentes[i],
+                    dataFormatada: _formatarData(d.recordesRecentes[i].data),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 18),
+        ],
 
         // Histórico de corridas salvas (com abrir mapa e excluir)
         if (_corridasSalvas.isNotEmpty) ...[
@@ -430,7 +608,7 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
                   onPress: () => _confirmarExclusaoCorrida(i),
                   semanticsTooltip: 'Excluir corrida',
                   child: const Icon(
-                    FLucideIcons.circleHelp,
+                    FLucideIcons.trash2,
                     color: Colors.redAccent,
                   ),
                 ),
@@ -479,7 +657,7 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
             _CardKpi(
               'Corridas realizadas',
               '${d.totalCorridas}',
-              FLucideIcons.circleHelp,
+              FLucideIcons.footprints,
               Colors.purpleAccent,
             ),
             _CardKpi(
@@ -529,7 +707,7 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
               _corLima,
             ),
             _CardKpi(
-              'Calorias estimadas',
+              'Calorias no mês',
               '${d.caloriasTotaisMes} kcal',
               FLucideIcons.flame,
               Colors.deepOrangeAccent,
@@ -559,7 +737,7 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
               Colors.greenAccent,
             ),
             _CardKpi(
-              'Dias ativos',
+              'Dias ativos (mês)',
               '${d.diasAtivosMes} dias',
               FLucideIcons.calendar,
               Colors.amberAccent,
@@ -677,6 +855,124 @@ class _CorridaDashboardPageState extends State<CorridaDashboardPage> {
       size: .sm,
       onPress: () => setState(() => _filtroAtivo = filtro),
       child: Text(rotulo),
+    );
+  }
+}
+
+class _CardClimaAgora extends StatelessWidget {
+  const _CardClimaAgora({required this.clima});
+  final ClimaCorrida clima;
+
+  @override
+  Widget build(BuildContext context) {
+    final calorAlto = clima.sensacaoC >= 32;
+    final cor = calorAlto ? Colors.orangeAccent : Colors.lightBlueAccent;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _corCard,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: cor.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            calorAlto ? FLucideIcons.sun : FLucideIcons.cloudSun,
+            color: cor,
+            size: 22,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'CLIMA AGORA · ${clima.temperaturaC.round()}°C (Sensação ${clima.sensacaoC.round()}°C)',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                    color: cor,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  clima.recomendacao,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Colors.white70,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CardRecordePR extends StatelessWidget {
+  const _CardRecordePR({
+    required this.recorde,
+    required this.dataFormatada,
+  });
+
+  final RecordeCorrida recorde;
+  final String dataFormatada;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: _corCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: _corOuroPR.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                FLucideIcons.trophy,
+                size: 13,
+                color: _corOuroPR,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                recorde.prova,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                  color: _corOuroPR,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              recorde.tempo,
+              style: const TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            dataFormatada,
+            style: const TextStyle(fontSize: 10, color: _corTextoSuave),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,11 +1,11 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart';
-import 'package:forui/forui.dart';
-import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:forui/forui.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:moveria/widget/moveria_logo.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -77,7 +77,7 @@ class _CorridaMapaResumoPageState extends State<CorridaMapaResumoPage> {
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(arquivo.path)],
-          text: 'Minha corrida no Moveria!',
+          text: texto,
         ),
       );
     } catch (e) {
